@@ -1,5 +1,5 @@
 // Minimal offline support: cache the app shell and static assets; API calls always go to the network.
-const CACHE = 'sheepshead-v1';
+const CACHE = 'sheepshead-v2';
 const SHELL = ['/', '/play', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png'];
 
 self.addEventListener('install', (e) => {
@@ -22,4 +22,22 @@ self.addEventListener('fetch', (e) => {
   e.respondWith(fetch(e.request).then((res) => {
     const copy = res.clone(); caches.open(CACHE).then((c) => c.put(e.request, copy)); return res;
   }).catch(() => caches.match(e.request).then((hit) => hit || caches.match('/'))));
+});
+
+// Turn alerts.
+self.addEventListener('push', (e) => {
+  let data = { title: 'Sheepshead', body: 'It’s your turn.', url: '/', tag: 'turn' };
+  try { data = { ...data, ...e.data.json() }; } catch {}
+  e.waitUntil(self.registration.showNotification(data.title, {
+    body: data.body, tag: data.tag, renotify: true, icon: '/icons/icon-192.png', badge: '/icons/icon-192.png', data: { url: data.url },
+  }));
+});
+self.addEventListener('notificationclick', (e) => {
+  e.notification.close();
+  const url = new URL(e.notification.data?.url || '/', self.location.origin).href;
+  e.waitUntil(self.clients.matchAll({ type: 'window', includeUncontrolled: true }).then((wins) => {
+    const same = wins.find((w) => w.url === url) || wins[0];
+    if (same) { same.focus(); if (same.url !== url) return same.navigate(url); return; }
+    return self.clients.openWindow(url);
+  }));
 });

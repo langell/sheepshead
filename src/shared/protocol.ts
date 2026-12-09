@@ -41,4 +41,8 @@ export type ClientCommand =
   | { kind: 'chat'; text: string; emote?: boolean }
   | { kind: 'start' }
   | { kind: 'nextHand' }
-  | { kind: 'leave' };
+  | { kind: 'leave' }
+  /** Register (or clear, with null) this seat's Web Push subscription for turn alerts. */
+  | { kind: 'push'; subscription: PushSubscriptionJSONLike | null };
+
+export interface PushSubscriptionJSONLike { endpoint: string; expirationTime?: number | null; keys: { p256dh: string; auth: string } }

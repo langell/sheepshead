@@ -5,6 +5,7 @@ import {
   Action, GameState, RuleSet, SEATS, act, botAction, newGame, nextHand, viewFor, SeatView,
 } from '@/engine';
 import type { ChatMessage, ClientCommand, PlayerInfo, RoomSnapshot } from '@/shared/protocol';
+import { PUSH_PREF, getSubscription, sendSubscription } from './push';
 
 export interface TableController {
   mode: 'local' | 'online';
@@ -76,7 +77,7 @@ export function useOnlineRoom(code: string): TableController {
 
   const call = useCallback(async (method: 'GET' | 'POST', body?: ClientCommand) => {
     const res = await fetch(`/api/rooms/${code}`, {
-      method, headers: { 'content-type': 'application/json', 'x-seat-token': token.current },
+      method, headers: { 'content-type': 'application/json', 'x-seat-token': token.current, 'x-visible': document.hidden ? '0' : '1' },
       body: body ? JSON.stringify(body) : undefined, cache: 'no-store',
     });
     const data = await res.json();
@@ -101,10 +102,21 @@ export function useOnlineRoom(code: string): TableController {
       if (!fatal) timer = setTimeout(loop, document.hidden ? 5000 : 1000);
     };
     loop();
-    const onVis = () => { if (!document.hidden) { clearTimeout(timer); loop(); } };
+    const onVis = () => {
+      if (!document.hidden) { clearTimeout(timer); loop(); return; }
+      // Tell the server we went to the background, so it can send a turn alert instead.
+      fetch(`/api/rooms/${code}`, { headers: { 'x-seat-token': token.current, 'x-visible': '0' }, keepalive: true, cache: 'no-store' }).catch(() => {});
+    };
     document.addEventListener('visibilitychange', onVis);
     return () => { stop = true; clearTimeout(timer); document.removeEventListener('visibilitychange', onVis); };
-  }, [call, fatal]);
+  }, [call, fatal, code]);
+
+  // If turn alerts are on, register this device for this table too.
+  useEffect(() => {
+    if (localStorage.getItem(PUSH_PREF) !== '1') return;
+    const tok = localStorage.getItem(tokenKey(code)) ?? '';
+    getSubscription(false).then((sub) => { if (sub && tok) sendSubscription(code, tok, sub); }).catch(() => {});
+  }, [code]);
 
   const send = (c: ClientCommand) => call('POST', c).then(() => setError(null), (e) => setError((e as Error).message));
 

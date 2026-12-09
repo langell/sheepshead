@@ -1,4 +1,6 @@
 import type { Metadata, Viewport } from 'next';
+import '@fontsource-variable/fraunces';
+import '@fontsource/yellowtail';
 import './globals.css';
 import { ThemeApplier } from '@/components/Settings';
 import { SwRegister } from '@/components/SwRegister';
@@ -11,7 +13,7 @@ export const metadata: Metadata = {
 };
 
 export const viewport: Viewport = {
-  width: 'device-width', initialScale: 1, maximumScale: 1, userScalable: false, viewportFit: 'cover', themeColor: '#073d22',
+  width: 'device-width', initialScale: 1, maximumScale: 1, userScalable: false, viewportFit: 'cover', themeColor: '#170f0a',
 };
 
 export default function RootLayout({ children }: { children: React.ReactNode }) {

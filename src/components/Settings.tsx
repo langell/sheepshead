@@ -4,8 +4,8 @@ import { RuleSet } from '@/engine';
 import { THEMES, themeById } from '@/client/themes';
 import { Sheet } from './Table';
 
-export interface Settings { theme: string; trumpHint: boolean; oneTapPlay: boolean; haptics: boolean }
-const DEFAULTS: Settings = { theme: 'classic', trumpHint: true, oneTapPlay: false, haptics: true };
+export interface Settings { theme: string; trumpHint: boolean; confirmPlay: boolean; haptics: boolean; sound: boolean }
+const DEFAULTS: Settings = { theme: 'supper-club', trumpHint: true, confirmPlay: false, haptics: true, sound: true };
 const KEY = 'ss:settings';
 const EVT = 'ss:settings-changed';
 
@@ -36,7 +36,7 @@ export function ThemeApplier() {
   useEffect(() => {
     const t = themeById(s.theme);
     for (const [k, v] of Object.entries(t.vars)) document.documentElement.style.setProperty(k, v);
-    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', t.vars['--felt-dark']);
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', t.vars['--room']);
   }, [s.theme]);
   return null;
 }
@@ -55,12 +55,12 @@ export function RulesSummary({ rules }: { rules: RuleSet }) {
   );
 }
 
-export function SettingsSheet({ onClose, rules }: { onClose: () => void; rules?: RuleSet }) {
+export function SettingsSheet({ onClose, rules, extra }: { onClose: () => void; rules?: RuleSet; extra?: React.ReactNode }) {
   const [s, update] = useSettings();
   return (
     <Sheet title="Settings" onClose={onClose}>
       <div className="setting">
-        <span>Table theme</span>
+        <span>Table</span>
         <div className="seg">
           {THEMES.map((t) => (
             <button key={t.id} className={s.theme === t.id ? 'on' : ''} onClick={() => update({ theme: t.id })}>{t.name}</button>
@@ -68,9 +68,11 @@ export function SettingsSheet({ onClose, rules }: { onClose: () => void; rules?:
         </div>
       </div>
       <Toggle label="Highlight trump cards" value={s.trumpHint} onChange={(v) => update({ trumpHint: v })} />
-      <Toggle label="Play with one tap (no confirm)" value={s.oneTapPlay} onChange={(v) => update({ oneTapPlay: v })} />
+      <Toggle label="Tap twice to play a card" value={s.confirmPlay} onChange={(v) => update({ confirmPlay: v })} />
+      <Toggle label="Sound effects" value={s.sound} onChange={(v) => update({ sound: v })} />
       <Toggle label="Vibrate on my turn" value={s.haptics} onChange={(v) => update({ haptics: v })} />
-      {rules && (<><h3>House rules for this table</h3><RulesSummary rules={rules} /></>)}
+      {extra}
+      {rules && (<><h3>How this table plays</h3><RulesSummary rules={rules} /></>)}
     </Sheet>
   );
 }

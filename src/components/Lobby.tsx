@@ -16,24 +16,25 @@ export function Lobby({ ctl, onExit }: { ctl: TableController; onExit: () => voi
   return (
     <div className="home">
       <div className="home-hero">
-        <p>Table code</p>
+        <p className="tagline">Friends join with this code</p>
         <div className="room-code">{ctl.code}</div>
-        <button className="btn" onClick={share}>{copied ? 'Link copied' : 'Invite friends'}</button>
+        <button className="btn" onClick={share}>{copied ? 'Link copied' : 'Send an invite'}</button>
       </div>
       <div className="panel">
         <h3>Seats</h3>
         <ol className="seat-list">
           {ctl.players.map((p) => (
-            <li key={p.seat} className={p.bot ? 'empty' : ''}>
-              {p.bot ? 'Open — computer will play' : p.name}
-              {p.host && <span className="tag">host</span>}
-              {p.seat === ctl.mySeat && <span className="tag picker">you</span>}
+            <li key={p.seat} className={p.bot ? 'empty' : ''} style={{ ['--hue' as string]: [42, 200, 350, 140, 270][p.seat] }}>
+              <span className="dot">{p.bot ? '' : p.name.slice(0, 1).toUpperCase()}</span>
+              <span>{p.bot ? 'Open seat, the computer plays' : p.name}</span>
+              {p.host && <span className="chip">host</span>}
+              {p.seat === ctl.mySeat && <span className="chip partner">you</span>}
             </li>
           ))}
         </ol>
         {ctl.rules && <RulesSummary rules={ctl.rules} />}
         {ctl.isHost
-          ? <button className="btn primary big" onClick={ctl.start}>Deal {humans < 5 ? `(${5 - humans} computer player${5 - humans === 1 ? '' : 's'})` : ''}</button>
+          ? <button className="btn primary big" onClick={ctl.start}>{humans < 5 ? `Deal with ${5 - humans} computer player${5 - humans === 1 ? '' : 's'}` : 'Deal'}</button>
           : <p className="dim center">Waiting for the host to deal…</p>}
         <button className="link center" onClick={onExit}>Leave table</button>
         {ctl.error && <p className="error-line">{ctl.error}</p>}

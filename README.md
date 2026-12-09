@@ -4,7 +4,7 @@ Phone-first, five-handed Sheepshead. Invite friends with a 4-letter room code; c
 
 - **Variants:** Jack of Diamonds (with call-up) and Call an Ace (ten call, unknown/under call, go alone)
 - **No-pick:** Leaster · **Stakes:** cracking and re-cracking · **Tally:** points and cents
-- **Table:** chat, quick emotes, classic theme (themes live in `src/client/themes.ts`)
+- **Table:** chat, quick emotes, sounds, animations, turn alerts; themes live in `src/client/themes.ts`
 
 ## Run locally
 ```bash
@@ -17,6 +17,12 @@ npm test           # rules engine, 6,000 simulated bot hands, room server
 1. Create a Neon project and copy its pooled connection string.
 2. Import this repo in Vercel and set `DATABASE_URL` (Production + Preview). The Neon integration on Vercel can set it for you.
 3. Deploy. The `rooms` table is created on first request (`db/schema.sql` for reference).
+
+### Turn alerts (push notifications)
+Generate a VAPID key pair once (`npx web-push generate-vapid-keys`) and set in Vercel:
+`NEXT_PUBLIC_VAPID_PUBLIC_KEY`, `VAPID_PRIVATE_KEY`, and optionally `VAPID_SUBJECT` (`mailto:you@example.com`).
+Without them the app runs normally and the alert toggle says alerts aren't set up.
+On iPhone, alerts work only after adding the app to the Home Screen (iOS 16.4+).
 
 ## Layout
 | Path | What |
@@ -32,7 +38,7 @@ npm test           # rules engine, 6,000 simulated bot hands, room server
 - **No game loop.** Vercel functions are stateless, so every poll "ticks" the room: if a bot (or a bot covering an away player) is due to move, it moves then. Bot moves are paced ~0.85s, with a pause after each trick.
 - **Realtime = polling (1s)** because Vercel functions can't hold WebSockets. The `useOnlineRoom` hook is the only thing to swap for Ably/Pusher/Partykit later.
 - **Concurrency:** optimistic versioning on the room row; conflicting writes retry.
-- **Away:** a player who hasn't polled for 20s is played by a bot until they return. Late joiners take over a bot seat.
+- **Away:** a player who hasn't polled for 20s is played by a bot until they return (60s if they have turn alerts on, so the notification has time to bring them back). Late joiners take over a bot seat.
 
 ## Rule choices (most common Wisconsin play)
 - Deal 3-2-3 (blind after the first round); player left of the dealer acts and leads first.

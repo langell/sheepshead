@@ -20,12 +20,13 @@ export function strength(hand: Card[]): number {
   return s;
 }
 
-export const BOT_TUNING = { pick: 7.2, pickDealer: 6.2, alone: 15.5, crack: 6, recrack: 11 };
+export const BOT_TUNING = { pick: 6.6, pickDealer: 5.4, alone: 15.5, crack: 5, recrack: 10 };
 
 /** A defender cracks with real trump length and a queen. */
 function crackWorthy(hand: Card[]): boolean {
   const trumps = hand.filter(isTrump);
-  return trumps.length >= 4 && trumps.some((c) => c[0] === 'Q') && strength(hand) >= BOT_TUNING.crack;
+  const queens = trumps.filter((c) => c[0] === 'Q').length;
+  return trumps.length >= 3 && queens >= 2;
 }
 
 export function botAction(v: SeatView): Action {
@@ -79,7 +80,7 @@ function chooseBury(v: SeatView): [Card, Card] {
     let sc = 0;
     for (const c of pair) {
       if (isTrump(c)) sc -= 20 + power(c) / 10;
-      else sc += cardPoints(c) - (c[0] === 'A' ? 7 : 0);
+      else sc += cardPoints(c) - (c[0] === 'A' ? 10 : 0);
     }
     for (const st of FAIL_SUITS) {
       const before = hand.some((c) => !isTrump(c) && suitOf(c) === st);
@@ -182,7 +183,8 @@ function choosePlay(v: SeatView): Card {
   const trickPts = t.plays.reduce((s, p) => s + cardPoints(p.card), 0);
   const winners = opts.filter((c) => beats(c, win, led)).sort((a, b) => power(a) - power(b));
 
-  if (rel[win.seat] === 'friend') {
+  const winnerIsFriend = rel[win.seat] === 'friend' || (rel[win.seat] === 'unknown' && likelyDefenderWinning(v, win));
+  if (winnerIsFriend) {
     const safe = last || !canBeBeaten(v, win.card, led, rel);
     if (safe) return smear(opts);
     // Shore up a friend with a sure winner if the trick is worth it.
@@ -193,6 +195,13 @@ function choosePlay(v: SeatView): Card {
   if (winners.length) {
     const sure = winners.filter((c) => last || !canBeBeaten(v, c, led, rel));
     if (sure.length) return trickPts + cardPoints(sure[0]) >= 4 || last ? sure[0] : low(opts);
+    const amDefender = v.mode === 'normal' && v.seat !== v.picker && !v.iAmPartner;
+    const pickerPlayed = t.plays.some((p) => p.seat === v.picker);
+    if (amDefender && rel[win.seat] !== 'friend' && (pickerPlayed || win.seat === v.picker)) {
+      // Don't let the picker's side walk with it: take it, with the strongest card if it's rich.
+      if (trickPts >= 10) return winners[winners.length - 1];
+      if (trickPts >= 3) return winners[0];
+    }
     if (trickPts >= 10) return winners[winners.length - 1];
   }
   return low(opts);
@@ -216,16 +225,44 @@ function lead(v: SeatView, opts: Card[], rel: Rel[]): Card {
     return trumps[trumps.length - 1] ?? opts[0];
   }
   // Defender: hunt the called suit, otherwise lead fail through the picker.
+  const led = ledSuits(v);
   if (v.call && (v.call.kind === 'ace' || v.call.kind === 'ten') && !v.partnerRevealed) {
     const st = suitOf(v.call.card);
     const inCalled = fail.filter((c) => suitOf(c) === st);
     if (inCalled.length) return inCalled.sort((a, b) => cardPoints(a) - cardPoints(b))[0];
   }
-  const ace = fail.find((c) => c[0] === 'A');
+  // Prefer a low card in a suit nobody has led yet; points only when there's no cheap lead.
+  const fresh = fail.filter((c) => !led.has(suitOf(c)));
+  const cheap = fresh.filter((c) => cardPoints(c) <= 4);
+  if (cheap.length) return shortSuitLow(cheap);
+  const ace = fresh.find((c) => c[0] === 'A');
   if (ace) return ace;
-  if (fail.length) return shortSuitLow(fail);
+  if (fresh.length) return shortSuitLow(fresh);
+  if (fail.length) return [...fail].sort((a, b) => cardPoints(a) - cardPoints(b) || power(a) - power(b))[0];
   return trumps[trumps.length - 1];
   void rel;
+}
+
+/** Fail suits that have already been led in a completed trick. */
+function ledSuits(v: SeatView): Set<string> {
+  const out = new Set<string>();
+  for (let i = 0; i < v.played.length; i += SEATS) {
+    const c = v.played[i];
+    if (c && !isTrump(c)) out.add(suitOf(c));
+  }
+  return out;
+}
+
+/**
+ * As a defender who doesn't know the partner yet: if a non-picker has overtaken the picker's card
+ * in this trick, they're almost certainly a fellow defender (partners rarely beat their picker).
+ */
+function likelyDefenderWinning(v: SeatView, win: Winning): boolean {
+  if (v.mode !== 'normal' || v.picker === null || v.seat === v.picker || v.iAmPartner) return false;
+  const plays = v.current?.plays ?? [];
+  const pickerIdx = plays.findIndex((p) => p.seat === v.picker);
+  const winIdx = plays.findIndex((p) => p.seat === win.seat);
+  return pickerIdx >= 0 && winIdx > pickerIdx;
 }
 
 function shortSuitLow(fail: Card[]): Card {

@@ -3,10 +3,18 @@
 import {
   Action, GameState, RuleSet, DEFAULT_RULES, SEATS, act, botAction, newGame, nextHand, viewFor,
 } from '@/engine';
-import type { ChatMessage, ClientCommand, PlayerInfo, RoomSnapshot } from '@/shared/protocol';
+import type { ChatMessage, ClientCommand, PlayerInfo, PushSubscriptionJSONLike, RoomSnapshot } from '@/shared/protocol';
 import { store } from './store';
+import { sendPushes, type PushJob } from './push';
 
-export interface PlayerSlot { name: string; token: string; bot: boolean; lastSeen: number }
+export interface PlayerSlot {
+  name: string; token: string; bot: boolean; lastSeen: number;
+  /** App is in the background (reported by the client). */
+  hidden?: boolean;
+  push?: PushSubscriptionJSONLike | null;
+  /** Last turn we sent a push for, so each turn alerts once. */
+  notifiedKey?: string;
+}
 
 export interface RoomState {
   code: string;
@@ -22,9 +30,13 @@ export interface RoomState {
   nextAutoAt: number;
   handDoneAt: number | null;
   nextReady: number[];
+  /** When the current turn began (for the grace period before a bot covers a notified player). */
+  turnSince?: number;
 }
 
 export const AWAY_AFTER_MS = 20_000;
+/** A player with turn alerts on gets this long to come back before a bot plays for them. */
+const NOTIFIED_GRACE_MS = 60_000;
 const BOT_MOVE_MS = 850;
 const AFTER_TRICK_MS = 1_700;
 const AUTO_NEXT_HAND_MS = 25_000;
@@ -87,14 +99,14 @@ export async function joinRoom(codeIn: string, name: string, existing?: string) 
   return { code, ...result! };
 }
 
-export async function getSnapshot(code: string, tok: string): Promise<RoomSnapshot> {
-  const { state, version } = await mutate(code.toUpperCase(), (s, now) => { touch(s, tok, now); }, { lazy: true });
+export async function getSnapshot(code: string, tok: string, visible = true): Promise<RoomSnapshot> {
+  const { state, version } = await mutate(code.toUpperCase(), (s, now) => { touch(s, tok, now, visible); }, { lazy: true });
   return snapshot(state, version, seatOf(state, tok));
 }
 
-export async function command(code: string, tok: string, cmd: ClientCommand): Promise<RoomSnapshot> {
+export async function command(code: string, tok: string, cmd: ClientCommand, visible = true): Promise<RoomSnapshot> {
   const { state, version } = await mutate(code.toUpperCase(), (s, now) => {
-    const seat = touch(s, tok, now);
+    const seat = touch(s, tok, now, visible);
     switch (cmd.kind) {
       case 'chat': {
         const text = String(cmd.text ?? '').trim().slice(0, 200);
@@ -109,6 +121,7 @@ export async function command(code: string, tok: string, cmd: ClientCommand): Pr
         s.game = newGame(s.rules, s.players.map((p) => ({ name: p!.name, bot: p!.bot })), rnd, Math.floor(rnd() * SEATS));
         s.status = 'playing';
         s.nextAutoAt = now + BOT_MOVE_MS;
+        s.turnSince = now;
         return;
       }
       case 'action': {
@@ -120,6 +133,12 @@ export async function command(code: string, tok: string, cmd: ClientCommand): Pr
       case 'nextHand': {
         if (!s.game || s.game.hand.phase !== 'done') return;
         if (!s.nextReady.includes(seat)) s.nextReady.push(seat);
+        return;
+      }
+      case 'push': {
+        const sub = cmd.subscription;
+        const ok = sub && typeof sub.endpoint === 'string' && sub.endpoint.startsWith('https://') && sub.keys?.p256dh && sub.keys?.auth;
+        s.players[seat]!.push = ok ? { endpoint: sub.endpoint, keys: { p256dh: String(sub.keys.p256dh), auth: String(sub.keys.auth) } } : null;
         return;
       }
       case 'leave': {
@@ -146,9 +165,10 @@ function seatOf(s: RoomState, tok: string) {
   return seat;
 }
 
-function touch(s: RoomState, tok: string, now: number) {
+function touch(s: RoomState, tok: string, now: number, visible = true) {
   const seat = seatOf(s, tok);
   s.players[seat]!.lastSeen = now;
+  s.players[seat]!.hidden = !visible;
   return seat;
 }
 
@@ -161,6 +181,7 @@ const isAway = (p: PlayerSlot | null, now: number) => !!p && !p.bot && now - p.l
 
 function afterMove(s: RoomState, now: number) {
   const h = s.game!.hand;
+  s.turnSince = now;
   const trickJustEnded = h.phase === 'playing' && h.current?.plays.length === 0 && h.tricks.length > 0;
   s.nextAutoAt = now + (trickJustEnded ? AFTER_TRICK_MS : BOT_MOVE_MS);
   if (h.phase === 'done' && s.handDoneAt === null) { s.handDoneAt = now; s.nextReady = []; }
@@ -178,13 +199,16 @@ function tick(s: RoomState, now: number): boolean {
       s.handDoneAt = null;
       s.nextReady = [];
       s.nextAutoAt = now + BOT_MOVE_MS;
+      s.turnSince = now;
       return true;
     }
     return false;
   }
   const seat = h.turn!;
   const p = s.players[seat];
-  if (!(p?.bot || isAway(p, now)) || now < s.nextAutoAt) return false;
+  const grace = p?.push ? NOTIFIED_GRACE_MS : 0;
+  const coverAway = isAway(p, now) && now - (s.turnSince ?? 0) >= grace;
+  if (!(p?.bot || coverAway) || now < s.nextAutoAt) return false;
   s.game = act(s.game, seat, botAction(viewFor(s.game, seat)));
   afterMove(s, now);
   return true;
@@ -196,17 +220,41 @@ async function mutate(code: string, fn: (s: RoomState, now: number) => void, opt
     if (!row) throw new RoomError('Room not found', 404);
     const s = row.state;
     const now = Date.now();
-    const prevSeen = opts.lazy ? s.players.map((p) => p?.lastSeen ?? 0) : [];
+    const prevSeen = s.players.map((p) => p?.lastSeen ?? 0);
+    const prevHidden = s.players.map((p) => !!p?.hidden);
     fn(s, now);
     const ticked = tick(s, now);
-    if (opts.lazy && !ticked) {
+    const jobs = collectPushes(s, now);
+    if (opts.lazy && !ticked && jobs.length === 0) {
       // Polls only need to persist presence occasionally; skip the write otherwise.
-      const stale = s.players.some((p, i) => p && !p.bot && p.lastSeen - prevSeen[i] > 5_000);
+      const stale = s.players.some((p, i) => p && !p.bot && (p.lastSeen - prevSeen[i] > 5_000 || !!p.hidden !== prevHidden[i]));
       if (!stale) return { state: s, version: row.version };
     }
-    if (await store().update(code, s, row.version)) return { state: s, version: row.version + 1 };
+    if (await store().update(code, s, row.version)) {
+      if (jobs.length) await sendPushes(jobs);
+      return { state: s, version: row.version + 1 };
+    }
   }
   throw new RoomError('The table is busy, try again', 409);
+}
+
+/** Turn alerts: the player whose turn it is gets one push if their app is in the background. */
+function collectPushes(s: RoomState, now: number): PushJob[] {
+  if (s.status !== 'playing' || !s.game) return [];
+  const h = s.game.hand;
+  if (h.phase === 'done' || h.turn === null) return [];
+  const seat = h.turn;
+  const p = s.players[seat];
+  if (!p || p.bot || !p.push) return [];
+  if (!(p.hidden || isAway(p, now))) return [];
+  const key = `${s.game.handNo}:${h.phase}:${h.tricks.length}:${h.current?.plays.length ?? 0}`;
+  if (p.notifiedKey === key) return [];
+  p.notifiedKey = key;
+  const what = { picking: 'pick or pass', calling: 'choose your partner', burying: 'bury', cracking: 'crack or pass', playing: 'play' }[h.phase];
+  return [{
+    subscription: p.push,
+    payload: { title: 'Your turn at Sheepshead', body: `Table ${s.code}: time to ${what}.`, url: `/room/${s.code}`, tag: `turn-${s.code}` },
+  }];
 }
 
 function snapshot(s: RoomState, version: number, seat: number): RoomSnapshot {

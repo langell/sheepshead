@@ -4,6 +4,7 @@ import { useRouter } from 'next/navigation';
 import { DEFAULT_RULES, RuleSet, Variant } from '@/engine';
 import { tokenKey } from '@/client/controller';
 import { RulesSummary, SettingsSheet } from '@/components/Settings';
+import { PlayingCard } from '@/components/Card';
 
 export default function Home() {
   const router = useRouter();
@@ -54,9 +55,13 @@ export default function Home() {
   return (
     <div className="home">
       <div className="home-hero">
-        <div className="logo-cards"><span>Q♣</span><span>J♦</span><span>A♥</span></div>
-        <h1>Sheepshead</h1>
-        <p>Five-handed · play with friends · computer players fill empty seats</p>
+        <div className="hero-fan" aria-hidden>
+          <PlayingCard card="QC" size="lg" style={{ transform: 'translateX(-50%) rotate(-16deg)' }} />
+          <PlayingCard card="JD" size="lg" style={{ transform: 'translateX(-50%) rotate(0deg) translateY(-6px)' }} />
+          <PlayingCard card="AH" size="lg" style={{ transform: 'translateX(-50%) rotate(16deg)' }} />
+        </div>
+        <h1 className="logo">Sheepshead</h1>
+        <p className="tagline">Five-handed, the way it’s played back home. Computer players take any empty seats.</p>
       </div>
 
       <div className="panel">
@@ -84,22 +89,22 @@ export default function Home() {
             <span>Cracking</span>
           </label>
         </div>
-        <button className="link" onClick={() => setShowRules((s) => !s)}>{showRules ? 'Hide rules' : 'How this table plays'}</button>
+        <button className="link" onClick={() => setShowRules((s) => !s)}>{showRules ? 'Hide the rules' : 'How this table plays'}</button>
         {showRules && <RulesSummary rules={rules} />}
       </div>
 
       <div className="panel">
-        <button className="btn primary big" disabled={needName || busy} onClick={create}>Start a table with friends</button>
+        <button className="btn primary big" disabled={needName || busy} onClick={create}>Start a table for friends</button>
         <div className="join">
           <input value={code} onChange={(e) => setCode(e.target.value.toUpperCase().replace(/[^A-Z]/g, ''))} maxLength={4}
-            placeholder="CODE" inputMode="text" autoCapitalize="characters" aria-label="Room code" />
+            placeholder="Code" inputMode="text" autoCapitalize="characters" aria-label="Room code" />
           <button className="btn" disabled={needName || code.length !== 4} onClick={join}>Join</button>
         </div>
-        <button className="btn big ghost" disabled={needName} onClick={solo}>Practice vs computer</button>
+        <button className="btn big ghost" disabled={needName} onClick={solo}>Practice against the computer</button>
         {needName && <p className="dim center">Enter your name to play</p>}
         {err && <p className="error-line">{err}</p>}
       </div>
-      <button className="link center" onClick={() => setSettings(true)}>Settings &amp; themes</button>
+      <button className="link center" onClick={() => setSettings(true)}>Settings</button>
       {settings && <SettingsSheet onClose={() => setSettings(false)} />}
     </div>
   );
