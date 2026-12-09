@@ -1,0 +1,85 @@
+'use client';
+import { useEffect, useState } from 'react';
+import { RuleSet } from '@/engine';
+import { THEMES, themeById } from '@/client/themes';
+import { Sheet } from './Table';
+
+export interface Settings { theme: string; trumpHint: boolean; oneTapPlay: boolean; haptics: boolean }
+const DEFAULTS: Settings = { theme: 'classic', trumpHint: true, oneTapPlay: false, haptics: true };
+const KEY = 'ss:settings';
+const EVT = 'ss:settings-changed';
+
+function read(): Settings {
+  if (typeof window === 'undefined') return DEFAULTS;
+  try { return { ...DEFAULTS, ...JSON.parse(localStorage.getItem(KEY) ?? '{}') }; } catch { return DEFAULTS; }
+}
+
+export function useSettings(): [Settings, (p: Partial<Settings>) => void] {
+  const [s, setS] = useState<Settings>(DEFAULTS);
+  useEffect(() => {
+    setS(read());
+    const on = () => setS(read());
+    window.addEventListener(EVT, on);
+    return () => window.removeEventListener(EVT, on);
+  }, []);
+  const update = (p: Partial<Settings>) => {
+    const next = { ...read(), ...p };
+    localStorage.setItem(KEY, JSON.stringify(next));
+    window.dispatchEvent(new Event(EVT));
+  };
+  return [s, update];
+}
+
+/** Applies the chosen theme's CSS variables to the page. */
+export function ThemeApplier() {
+  const [s] = useSettings();
+  useEffect(() => {
+    const t = themeById(s.theme);
+    for (const [k, v] of Object.entries(t.vars)) document.documentElement.style.setProperty(k, v);
+    document.querySelector('meta[name="theme-color"]')?.setAttribute('content', t.vars['--felt-dark']);
+  }, [s.theme]);
+  return null;
+}
+
+export function RulesSummary({ rules }: { rules: RuleSet }) {
+  return (
+    <ul className="rules-list">
+      <li><b>{rules.variant === 'jack' ? 'Jack of Diamonds' : 'Call an Ace'}</b>{rules.variant === 'jack'
+        ? ' — J♦ is partner. If the picker holds it, they call up the next jack (J♥, then J♠, then J♣) or go alone.'
+        : ' — picker calls a fail ace they don’t hold and must keep a card of that suit. Holding all three aces: call a ten. No hold card: “unknown” call with a card face down.'}</li>
+      <li>All pass → <b>Leaster</b>: lowest points with at least one trick wins; blind goes to the last trick.</li>
+      <li>Picker needs 61. 91+ (or opponents under 31) is schneider ×2; no tricks is ×3. Alone pays 4.</li>
+      <li>{rules.cracking ? 'Cracking on: a player who passed can crack (×2); picker can re-crack (×2 again).' : 'Cracking off.'}</li>
+      <li>{rules.centsPerPoint}¢ per point{rules.doubleOnBump ? ' · losing picker pays double' : ''}.</li>
+    </ul>
+  );
+}
+
+export function SettingsSheet({ onClose, rules }: { onClose: () => void; rules?: RuleSet }) {
+  const [s, update] = useSettings();
+  return (
+    <Sheet title="Settings" onClose={onClose}>
+      <div className="setting">
+        <span>Table theme</span>
+        <div className="seg">
+          {THEMES.map((t) => (
+            <button key={t.id} className={s.theme === t.id ? 'on' : ''} onClick={() => update({ theme: t.id })}>{t.name}</button>
+          ))}
+        </div>
+      </div>
+      <Toggle label="Highlight trump cards" value={s.trumpHint} onChange={(v) => update({ trumpHint: v })} />
+      <Toggle label="Play with one tap (no confirm)" value={s.oneTapPlay} onChange={(v) => update({ oneTapPlay: v })} />
+      <Toggle label="Vibrate on my turn" value={s.haptics} onChange={(v) => update({ haptics: v })} />
+      {rules && (<><h3>House rules for this table</h3><RulesSummary rules={rules} /></>)}
+    </Sheet>
+  );
+}
+
+function Toggle({ label, value, onChange }: { label: string; value: boolean; onChange: (v: boolean) => void }) {
+  return (
+    <label className="setting toggle">
+      <span>{label}</span>
+      <input type="checkbox" checked={value} onChange={(e) => onChange(e.target.checked)} />
+    </label>
+  );
+}

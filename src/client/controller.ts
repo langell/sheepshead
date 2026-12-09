@@ -1,0 +1,124 @@
+'use client';
+// A TableController is what the table UI talks to. Local (vs computer) and online rooms both implement it.
+import { useCallback, useEffect, useRef, useState } from 'react';
+import {
+  Action, GameState, RuleSet, SEATS, act, botAction, newGame, nextHand, viewFor, SeatView,
+} from '@/engine';
+import type { ChatMessage, ClientCommand, PlayerInfo, RoomSnapshot } from '@/shared/protocol';
+
+export interface TableController {
+  mode: 'local' | 'online';
+  code?: string;
+  status: 'lobby' | 'playing' | 'loading' | 'error';
+  view: SeatView | null;
+  players: PlayerInfo[];
+  chat: ChatMessage[];
+  mySeat: number;
+  rules: RuleSet | null;
+  nextHandAt: number | null;
+  error: string | null;
+  isHost: boolean;
+  act(a: Action): void;
+  say(text: string, emote?: boolean): void;
+  nextHand(): void;
+  start?(): void;
+  leave?(): void;
+}
+
+const rnd = () => crypto.getRandomValues(new Uint32Array(1))[0] / 2 ** 32;
+const BOT_NAMES = ['Ole', 'Lena', 'Sven', 'Inga'];
+
+// ---------------------------------------------------------------- local game vs bots
+
+export function useLocalGame(rules: RuleSet, name: string): TableController {
+  const [game, setGame] = useState<GameState>(() =>
+    newGame(rules, [{ name, bot: false }, ...BOT_NAMES.map((n) => ({ name: n, bot: true }))], rnd, Math.floor(rnd() * SEATS)));
+  const [chat, setChat] = useState<ChatMessage[]>([]);
+  const [error, setError] = useState<string | null>(null);
+
+  // Bots move on a timer so you can follow along; pause briefly after each trick.
+  useEffect(() => {
+    const h = game.hand;
+    if (h.phase === 'done' || h.turn === 0) return;
+    const trickJustEnded = h.phase === 'playing' && h.current?.plays.length === 0 && h.tricks.length > 0;
+    const id = setTimeout(() => setGame((g) => (g.hand.turn === h.turn ? act(g, h.turn!, botAction(viewFor(g, h.turn!))) : g)),
+      trickJustEnded ? 1500 : 750);
+    return () => clearTimeout(id);
+  }, [game]);
+
+  const players: PlayerInfo[] = game.seats.map((s, i) => ({ seat: i, name: s.name, bot: s.bot, away: false, host: i === 0 }));
+  return {
+    mode: 'local', status: 'playing', view: viewFor(game, 0), players, chat, mySeat: 0, rules, nextHandAt: null, error, isHost: true,
+    act: (a) => {
+      try { setGame(act(game, 0, a)); setError(null); } catch (e) { setError((e as Error).message); }
+    },
+    say: (text, emote) => setChat((c) => [...c.slice(-40), { id: Date.now(), seat: 0, name, text, emote, at: Date.now() }]),
+    nextHand: () => setGame((g) => (g.hand.phase === 'done' ? nextHand(g, rnd) : g)),
+  };
+}
+
+// ---------------------------------------------------------------- online room (polling)
+
+export const tokenKey = (code: string) => `ss:room:${code.toUpperCase()}`;
+
+/**
+ * Polls the room. Vercel functions can't hold WebSockets, so the client polls (~1s while it's
+ * someone's turn). Swap this hook for Ably/Pusher later without touching the UI.
+ */
+export function useOnlineRoom(code: string): TableController {
+  const [snap, setSnap] = useState<RoomSnapshot | null>(null);
+  const [error, setError] = useState<string | null>(null);
+  const [fatal, setFatal] = useState(false);
+  const token = useRef<string>('');
+  const inflight = useRef(false);
+
+  useEffect(() => { token.current = localStorage.getItem(tokenKey(code)) ?? ''; }, [code]);
+
+  const call = useCallback(async (method: 'GET' | 'POST', body?: ClientCommand) => {
+    const res = await fetch(`/api/rooms/${code}`, {
+      method, headers: { 'content-type': 'application/json', 'x-seat-token': token.current },
+      body: body ? JSON.stringify(body) : undefined, cache: 'no-store',
+    });
+    const data = await res.json();
+    if (!res.ok) {
+      if (res.status === 403 || res.status === 404) setFatal(true);
+      throw new Error(data.error ?? 'Request failed');
+    }
+    setSnap((prev) => (prev && prev.version > data.version ? prev : data));
+    return data as RoomSnapshot;
+  }, [code]);
+
+  useEffect(() => {
+    let stop = false;
+    let timer: ReturnType<typeof setTimeout>;
+    const loop = async () => {
+      if (stop) return;
+      if (!inflight.current && !document.hidden) {
+        inflight.current = true;
+        try { await call('GET'); setError(null); } catch (e) { setError((e as Error).message); }
+        inflight.current = false;
+      }
+      if (!fatal) timer = setTimeout(loop, document.hidden ? 5000 : 1000);
+    };
+    loop();
+    const onVis = () => { if (!document.hidden) { clearTimeout(timer); loop(); } };
+    document.addEventListener('visibilitychange', onVis);
+    return () => { stop = true; clearTimeout(timer); document.removeEventListener('visibilitychange', onVis); };
+  }, [call, fatal]);
+
+  const send = (c: ClientCommand) => call('POST', c).then(() => setError(null), (e) => setError((e as Error).message));
+
+  const mySeat = snap?.mySeat ?? 0;
+  return {
+    mode: 'online', code,
+    status: fatal ? 'error' : !snap ? 'loading' : snap.status,
+    view: snap?.view ?? null, players: snap?.players ?? [], chat: snap?.chat ?? [], mySeat,
+    rules: snap?.rules ?? null, nextHandAt: snap?.nextHandAt ?? null, error,
+    isHost: !!snap?.players[mySeat]?.host,
+    act: (a) => { send({ kind: 'action', action: a }); },
+    say: (text, emote) => { send({ kind: 'chat', text, emote }); },
+    nextHand: () => { send({ kind: 'nextHand' }); },
+    start: () => { send({ kind: 'start' }); },
+    leave: () => { send({ kind: 'leave' }).finally(() => localStorage.removeItem(tokenKey(code))); },
+  };
+}
