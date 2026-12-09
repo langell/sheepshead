@@ -1,0 +1,2 @@
+# sheepshead
+Multiplayer Sheepshead game
