@@ -469,6 +469,8 @@ function Hand({ handNo, cards, under, legal, selected, myTurn, phase, trumpHint,
 }
 
 function ResultSheet({ v, name, ctl, now, onClose, onFinal }: { v: SeatView; name: (s: number) => string; ctl: TableController; now: number; onClose: () => void; onFinal: () => void }) {
+  const [tab, setTabState] = useState<'scores' | 'count'>(() => (typeof window !== 'undefined' && localStorage.getItem('ss:result-tab') === 'count' ? 'count' : 'scores'));
+  const setTab = (t: 'scores' | 'count') => { setTabState(t); try { localStorage.setItem('ss:result-tab', t); } catch {} };
   const r = v.result!;
   const secs = ctl.nextHandAt ? Math.max(0, Math.ceil((ctl.nextHandAt - now) / 1000)) : null;
   const team = (s: number) => r.mode === 'normal' ? s === r.picker || s === r.partner : r.leasterWinners.includes(s);
@@ -489,6 +491,16 @@ function ResultSheet({ v, name, ctl, now, onClose, onFinal }: { v: SeatView; nam
           {r.mode === 'normal' && <span className="chip">{r.partner !== null ? `Partner: ${name(r.partner)}` : 'Went alone'}</span>}
         </div>
       </div>
+      <div className="actions">
+        {v.matchOver
+          ? <button className="btn primary wide" onClick={onFinal}>See the final standings</button>
+          : <button className="btn primary wide" onClick={ctl.nextHand}>Deal the next hand{secs !== null ? ` (${secs}s)` : ''}</button>}
+      </div>
+      <div className="seg result-tabs" role="tablist">
+        <button role="tab" aria-selected={tab === 'scores'} className={tab === 'scores' ? 'on' : ''} onClick={() => setTab('scores')}>Scores</button>
+        <button role="tab" aria-selected={tab === 'count'} className={tab === 'count' ? 'on' : ''} onClick={() => setTab('count')}>The count</button>
+      </div>
+      {tab === 'scores' ? (
       <table className="result-table">
         <thead><tr><th>Player</th><th>Points</th><th>Tricks</th><th>Score</th>{v.rules.centsPerPoint > 0 && <th>Money</th>}</tr></thead>
         <tbody>
@@ -503,12 +515,7 @@ function ResultSheet({ v, name, ctl, now, onClose, onFinal }: { v: SeatView; nam
           ))}
         </tbody>
       </table>
-      <TheCount v={v} name={name} />
-      <div className="actions">
-        {v.matchOver
-          ? <button className="btn primary wide" onClick={onFinal}>See the final standings</button>
-          : <button className="btn primary wide" onClick={ctl.nextHand}>Deal the next hand{secs !== null ? ` (${secs}s)` : ''}</button>}
-      </div>
+      ) : <TheCount v={v} name={name} />}
     </Sheet>
   );
 }
@@ -534,21 +541,19 @@ function TheCount({ v, name }: { v: SeatView; name: (s: number) => string }) {
   if (r.mode === 'leaster') {
     const last = v.lastTrick?.winner ?? null;
     return (
-      <details className="count" open>
-        <summary>The count</summary>
+      <div className="count">
         <div className="side">
           {[...Array(SEATS).keys()].map((s) => pile(<>{name(s)}{r.leasterWinners.includes(s) ? <span className="chip">won</span> : null}</>, taken[s], `p${s}`))}
           {v.blindCards && v.blindCards.length > 0 && pile(<>Blind{last !== null ? `, to ${name(last)}` : ''}</>, v.blindCards, 'blind')}
         </div>
-      </details>
+      </div>
     );
   }
   const team = [r.picker!, ...(r.partner !== null ? [r.partner] : [])];
   const defenders = [...Array(SEATS).keys()].filter((s) => !team.includes(s));
   const defPts = 120 - (r.pickerTeamPoints ?? 0);
   return (
-    <details className="count" open>
-      <summary>The count</summary>
+    <div className="count">
       <div className="side picker-side">
         <div className="side-head"><span>Picker’s side</span><b>{r.pickerTeamPoints}</b></div>
         {team.map((s) => pile(<>{name(s)} {s === r.picker ? '♛' : '✦'}</>, taken[s], `p${s}`))}
@@ -558,7 +563,7 @@ function TheCount({ v, name }: { v: SeatView; name: (s: number) => string }) {
         <div className="side-head"><span>Defenders</span><b>{defPts}</b></div>
         {defenders.map((s) => pile(name(s), taken[s], `p${s}`))}
       </div>
-    </details>
+    </div>
   );
 }
 

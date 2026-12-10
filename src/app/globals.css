@@ -357,7 +357,8 @@ button.card { cursor: pointer; }
 
 /* last round + the count */
 .last-round { display: inline-block; margin-top: 3px; font-size: 11.5px; font-weight: 700; color: var(--accent-ink); background: var(--accent); padding: 1px 9px; border-radius: 999px; }
-.count { border-top: 1px solid color-mix(in srgb, var(--brass) 18%, transparent); padding-top: 8px; }
+.count { margin-top: -4px; }
+.result-tabs { margin-top: 2px; }
 .count summary { font-family: var(--serif); font-weight: 600; font-size: 17px; cursor: pointer; list-style: none; display: flex; justify-content: space-between; }
 .count summary::after { content: 'Hide'; font-family: var(--sans); font-size: 13px; color: var(--ink-dim); text-decoration: underline; }
 .count:not([open]) summary::after { content: 'Show'; }
