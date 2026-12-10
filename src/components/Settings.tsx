@@ -49,7 +49,7 @@ export function RulesSummary({ rules }: { rules: RuleSet }) {
         ? ' — J♦ is partner. If the picker holds it, they call up the next jack (J♥, then J♠, then J♣) or go alone.'
         : ' — picker calls a fail ace they don’t hold and must keep a card of that suit. Holding all three aces: call a ten. No hold card: “unknown” call with a card face down.'}</li>
       <li>All pass → <b>Leaster</b>: lowest points with at least one trick wins; blind goes to the last trick.</li>
-      <li>Picker needs 61. 91+ (or opponents under 31) is schneider ×2; no tricks is ×3. Alone pays 4.</li>
+      <li>Picker needs 61. With 91 or more the picker schneiders the defenders (×2); with 30 or less the picker is schneidered (×2). Taking every trick, or none, is ×3. Going alone doubles the picker’s share.</li>
       <li>{rules.cracking ? 'Cracking on: a player who passed can crack (×2); picker can re-crack (×2 again).' : 'Cracking off.'}</li>
       <li>{rules.centsPerPoint}¢ per point{rules.doubleOnBump ? ' · losing picker pays double' : ''}.</li>
     </ul>
