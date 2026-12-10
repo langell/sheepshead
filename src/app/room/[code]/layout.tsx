@@ -3,7 +3,7 @@ import { roomInfo } from '@/server/rooms';
 
 type Props = { params: Promise<{ code: string }>; children: React.ReactNode };
 
-/** Invite links show "Join Lonny's Sheepshead table" when pasted into a text or chat. */
+/** Invite links show "Join Pat's Sheepshead table" when pasted into a text or chat. */
 export async function generateMetadata({ params }: Omit<Props, 'children'>): Promise<Metadata> {
   const { code } = await params;
   try {

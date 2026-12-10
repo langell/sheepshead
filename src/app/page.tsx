@@ -89,7 +89,7 @@ export default function Home() {
       <div className="panel">
         <label className="field">
           <span>Your name</span>
-          <input value={name} onChange={(e) => setName(e.target.value)} maxLength={16} placeholder="e.g. Lonny" autoComplete="nickname" />
+          <input value={name} onChange={(e) => setName(e.target.value)} maxLength={16} placeholder="Your name" autoComplete="nickname" />
         </label>
         <button className="btn primary big" disabled={needName || busy} onClick={() => setSheet('start')}>Start a table for friends</button>
         <form className="join" onSubmit={join}>
