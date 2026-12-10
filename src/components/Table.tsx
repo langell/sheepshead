@@ -193,7 +193,10 @@ export function Table({ ctl, onExit }: { ctl: TableController; onExit: () => voi
                 }}
               >
                 <PlayingCard card={p.card} size="md" trumpHint={settings.trumpHint && !p.under} dim={p.under} label={p.under ? 'Under card' : undefined} />
-                {p.under && <span className="under-tag">under</span>}
+                {p.under ? <span className="under-tag">under</span>
+                  : p.seat === v.picker && v.mode === 'normal' ? <span className="play-tag picker">Picker</span>
+                  : p.seat === v.partner && v.partner !== v.picker && (v.partnerRevealed || v.partner === me) ? <span className="play-tag partner">Partner</span>
+                  : null}
               </div>
             );
           })}
@@ -305,7 +308,7 @@ function SeatPlate({ pos, seat, v, p, bubble }: { pos: number; seat: number; v: 
   const isPicker = v.picker === seat;
   const isPartner = v.partner === seat && v.partner !== v.picker;
   return (
-    <div className={`seat seat-pos-${pos} ${isTurn ? 'turn' : ''}`} style={{ ['--hue' as string]: SEAT_HUES[seat] }}>
+    <div className={`seat seat-pos-${pos} ${isTurn ? 'turn' : ''} ${isPicker ? 'role-picker' : isPartner ? 'role-partner' : ''}`} style={{ ['--hue' as string]: SEAT_HUES[seat] }}>
       {bubble && <div className="bubble">{bubble}</div>}
       <div className="avatar-wrap">
         <div className="avatar">{nm.slice(0, 1).toUpperCase()}</div>
@@ -316,8 +319,9 @@ function SeatPlate({ pos, seat, v, p, bubble }: { pos: number; seat: number; v: 
       </div>
       {pos !== 0 && (
         <div className="plate">
-          <span className="plate-name">{nm}</span>
-          {p?.away && <span className="plate-away">away</span>}
+          <span className="plate-name">{nm}{p?.away && <span className="plate-away">away</span>}</span>
+          {isPicker && <span className="plate-role">{v.call?.kind === 'alone' ? 'Picker, alone' : 'Picker'}</span>}
+          {isPartner && <span className="plate-role">Partner</span>}
         </div>
       )}
       <div className="seat-meta">
@@ -350,7 +354,11 @@ function StatusLine({ v, name, myTurn }: { v: SeatView; name: (s: number) => str
     const what = { picking: 'is deciding', calling: 'is calling', burying: 'is burying', cracking: 'is thinking about a crack', playing: 'is playing' }[v.phase as 'picking'];
     text = `${who} ${what}…`;
   }
-  return <div className={`status ${myTurn ? 'mine' : ''}`}>{text}{v.iAmPartner && v.phase === 'playing' && !v.partnerRevealed ? <span className="chip partner">secret partner</span> : null}</div>;
+  const role = v.mode === 'normal' && v.phase !== 'picking' && v.phase !== 'done'
+    ? (v.picker === v.seat ? <span className="chip picker">You’re the picker</span>
+      : v.iAmPartner ? <span className="chip partner">{v.partnerRevealed ? 'You’re the partner' : 'Secret partner'}</span> : null)
+    : null;
+  return <div className={`status ${myTurn ? 'mine' : ''}`}>{text}{role}</div>;
 }
 
 function ActionBar({ v, selected, pendingUnder, onCall, onConfirmUnder, onCancelUnder, act }: {

@@ -47,12 +47,12 @@ export function CardName({ card }: { card: CardId }) {
 }
 
 // Pip positions (x%, y%) for the number cards; pips below the middle are drawn upside down.
-const L = 30, M = 50, R = 70;
+const L = 2, M = 50, R = 98;
 const PIPS: Partial<Record<string, [number, number][]>> = {
-  '7': [[L, 20], [R, 20], [M, 35], [L, 50], [R, 50], [L, 80], [R, 80]],
-  '8': [[L, 20], [R, 20], [M, 35], [L, 50], [R, 50], [M, 65], [L, 80], [R, 80]],
-  '9': [[L, 20], [R, 20], [L, 40], [R, 40], [M, 50], [L, 60], [R, 60], [L, 80], [R, 80]],
-  T: [[L, 20], [R, 20], [M, 30], [L, 40], [R, 40], [L, 60], [R, 60], [M, 70], [L, 80], [R, 80]],
+  '7': [[L, 14], [R, 14], [M, 32], [L, 50], [R, 50], [L, 86], [R, 86]],
+  '8': [[L, 14], [R, 14], [M, 32], [L, 50], [R, 50], [M, 68], [L, 86], [R, 86]],
+  '9': [[L, 14], [R, 14], [L, 38], [R, 38], [M, 50], [L, 62], [R, 62], [L, 86], [R, 86]],
+  T: [[L, 14], [R, 14], [M, 26], [L, 38], [R, 38], [L, 62], [R, 62], [M, 74], [L, 86], [R, 86]],
 };
 
 const SUIT_WORD = { C: 'clubs', S: 'spades', H: 'hearts', D: 'diamonds' } as const;
@@ -92,6 +92,7 @@ export function PlayingCard({ card, faceDown, size = 'md', selected, disabled, p
       <span className="corner tl"><b>{rank}</b><SuitIcon suit={s} /></span>
       <span className="corner br"><b>{rank}</b><SuitIcon suit={s} /></span>
       {r === 'A' && <span className="ace-pip"><SuitIcon suit={s} /></span>}
+      {PIPS[r] && <span className="num-pip"><SuitIcon suit={s} /></span>}
       {PIPS[r] && (
         <span className="pips">
           {PIPS[r]!.map(([x, y], i) => (
