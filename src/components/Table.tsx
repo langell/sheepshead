@@ -278,7 +278,7 @@ export function Table({ ctl, onExit }: { ctl: TableController; onExit: () => voi
       )}
       {v.matchOver && finalOpen && <FinalSheet v={v} name={name} ctl={ctl} onExit={onExit} onClose={() => setFinalOpen(false)} />}
       {v.phase === 'done' && !resultOpen && !finalOpen && (
-        <button className="fab" onClick={() => (v.matchOver ? setFinalOpen(true) : setResultOpen(true))}>{v.matchOver ? 'Final standings' : 'Show results'}</button>
+        <HandOverBar v={v} ctl={ctl} now={now} onScores={() => (v.matchOver ? setFinalOpen(true) : setResultOpen(true))} />
       )}
 
       {sheet === 'scores' && <ScoresSheet v={v} ctl={ctl} name={name} onClose={() => setSheet(null)} onOpenHand={(i) => { setReviewHand(i); setSheet(null); }} />}
@@ -509,6 +509,37 @@ function Hand({ handNo, cards, under, legal, selected, myTurn, phase, trumpHint,
           </div>
         );
       })}
+    </div>
+  );
+}
+
+/** Shown when the hand-over sheet is closed: the next step stays one tap away, with the scores behind it. */
+function HandOverBar({ v, ctl, now, onScores }: { v: SeatView; ctl: TableController; now: number; onScores: () => void }) {
+  const iAmReady = ctl.readySeats.includes(v.seat);
+  const waitingOn = ctl.mode === 'online'
+    ? ctl.players.filter((p) => !p.bot && !p.away && !ctl.readySeats.includes(p.seat) && p.seat !== v.seat).map((p) => p.name)
+    : [];
+  const secs = ctl.nextHandAt ? Math.max(0, Math.ceil((ctl.nextHandAt - now) / 1000)) : null;
+  return (
+    <div className="handover-bar" role="region" aria-label="Hand over">
+      <div className="handover-text">
+        <strong>{v.matchOver ? 'The match is over' : 'Hand over'}{v.result && v.result.mode !== 'doubler' && (
+          <span className={v.result.cents[v.seat] > 0 || v.result.score[v.seat] > 0 ? 'pos' : v.result.score[v.seat] < 0 ? 'neg' : ''}>
+            {' · you '}{v.rules.centsPerPoint > 0 ? money(v.result.cents[v.seat]) : signed(v.result.score[v.seat])}
+          </span>
+        )}</strong>
+        {!v.matchOver && ctl.mode === 'online' && secs !== null && <span className="dim">Next hand in {secs}s</span>}
+      </div>
+      {v.matchOver
+        ? <button className="btn primary" onClick={onScores}>See the final standings</button>
+        : (
+          <>
+            <button className="btn small ghost" onClick={onScores}>See the scores</button>
+            {iAmReady
+              ? <button className="btn" disabled>{waitingOn.length ? `Waiting for ${listNames(waitingOn)}` : 'Dealing…'}</button>
+              : <button className="btn primary" onClick={ctl.nextHand}>Deal the next hand</button>}
+          </>
+        )}
     </div>
   );
 }
