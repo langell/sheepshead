@@ -4,8 +4,8 @@ import { RuleSet } from '@/engine';
 import { THEMES, themeById } from '@/client/themes';
 import { Sheet } from './Table';
 
-export interface Settings { theme: string; trumpHint: boolean; confirmPlay: boolean; haptics: boolean; sound: boolean }
-const DEFAULTS: Settings = { theme: 'supper-club', trumpHint: true, confirmPlay: false, haptics: true, sound: true };
+export interface Settings { theme: string; trumpHint: boolean; confirmPlay: boolean; haptics: boolean; sound: boolean; fourColor: boolean }
+const DEFAULTS: Settings = { theme: 'supper-club', trumpHint: true, confirmPlay: false, haptics: true, sound: true, fourColor: false };
 const KEY = 'ss:settings';
 const EVT = 'ss:settings-changed';
 
@@ -38,6 +38,7 @@ export function ThemeApplier() {
     for (const [k, v] of Object.entries(t.vars)) document.documentElement.style.setProperty(k, v);
     document.querySelector('meta[name="theme-color"]')?.setAttribute('content', t.vars['--room']);
   }, [s.theme]);
+  useEffect(() => { document.documentElement.classList.toggle('four-color', s.fourColor); }, [s.fourColor]);
   return null;
 }
 
@@ -68,11 +69,13 @@ export function SettingsSheet({ onClose, rules, extra }: { onClose: () => void; 
         </div>
       </div>
       <Toggle label="Highlight trump cards" value={s.trumpHint} onChange={(v) => update({ trumpHint: v })} />
+      <Toggle label="Four-colour suits (green clubs, blue diamonds)" value={s.fourColor} onChange={(v) => update({ fourColor: v })} />
       <Toggle label="Tap twice to play a card" value={s.confirmPlay} onChange={(v) => update({ confirmPlay: v })} />
       <Toggle label="Sound effects" value={s.sound} onChange={(v) => update({ sound: v })} />
       <Toggle label="Vibrate on my turn" value={s.haptics} onChange={(v) => update({ haptics: v })} />
       {extra}
       {rules && (<><h3>How this table plays</h3><RulesSummary rules={rules} /></>)}
+      <a className="link" href="/cards" target="_blank" rel="noopener">See the card rankings</a>
     </Sheet>
   );
 }

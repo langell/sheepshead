@@ -6,7 +6,7 @@ import {
 import type { TableController } from '@/client/controller';
 import { EMOTES, QUICK_LINES, type PlayerInfo } from '@/shared/protocol';
 import { sfx, setSoundEnabled, unlockAudio } from '@/client/sound';
-import { PlayingCard } from './Card';
+import { CardName, PlayingCard } from './Card';
 import { SettingsSheet, useSettings } from './Settings';
 import { PushToggle } from './PushToggle';
 
@@ -294,8 +294,7 @@ function CallBanner({ v, name }: { v: SeatView; name: (s: number) => string }) {
 }
 
 function MiniCard({ card }: { card: Card }) {
-  const red = suitOf(card) === 'H' || suitOf(card) === 'D';
-  return <span className={`mini-card ${red ? 'red' : ''}`}>{cardLabel(card)}</span>;
+  return <span className="mini-card"><CardName card={card} /></span>;
 }
 
 function SeatPlate({ pos, seat, v, p, bubble }: { pos: number; seat: number; v: SeatView; p?: PlayerInfo; bubble: string | null }) {
@@ -372,7 +371,7 @@ function ActionBar({ v, selected, pendingUnder, onCall, onConfirmUnder, onCancel
           <div className="actions col">
             <div className="hint">Tap the card to place face down as your under card</div>
             <div className="row">
-              <button className="btn primary" disabled={!selected[0]} onClick={onConfirmUnder}>Place {selected[0] ? cardLabel(selected[0]) : 'card'} under</button>
+              <button className="btn primary" disabled={!selected[0]} onClick={onConfirmUnder}>Place {selected[0] ? <MiniCard card={selected[0]} /> : 'card'} under</button>
               <button className="btn" onClick={onCancelUnder}>Back</button>
             </div>
           </div>
@@ -382,7 +381,9 @@ function ActionBar({ v, selected, pendingUnder, onCall, onConfirmUnder, onCancel
         <div className="actions wrap">
           {v.calls.map((c) => (
             <button key={JSON.stringify(c)} className={`btn ${c.kind === 'alone' ? '' : 'primary'}`} onClick={() => onCall(c)}>
-              {c.kind === 'alone' ? 'Go alone' : c.kind === 'jack' ? (c.card === 'JD' ? 'Play with the J♦' : `Call up the ${cardLabel(c.card)}`) : `Call the ${cardLabel(c.card)}${c.unknown ? ' (unknown)' : ''}`}
+              {c.kind === 'alone' ? 'Go alone' : c.kind === 'jack'
+                ? (c.card === 'JD' ? <>Play with the <MiniCard card="JD" /></> : <>Call up the <MiniCard card={c.card} /></>)
+                : <>Call the <MiniCard card={c.card} />{c.unknown ? ' (unknown)' : ''}</>}
             </button>
           ))}
         </div>
@@ -391,7 +392,7 @@ function ActionBar({ v, selected, pendingUnder, onCall, onConfirmUnder, onCancel
       return (
         <div className="actions">
           <button className="btn primary" disabled={selected.length !== 2} onClick={() => act({ type: 'bury', cards: [selected[0], selected[1]] })}>
-            {selected.length === 2 ? `Bury ${selected.map(cardLabel).join(' and ')}` : `Select ${2 - selected.length} more to bury`}
+            {selected.length === 2 ? <>Bury <MiniCard card={selected[0]} /> <MiniCard card={selected[1]} /></> : `Select ${2 - selected.length} more to bury`}
           </button>
         </div>
       );
