@@ -46,6 +46,8 @@ export type ClientCommand =
   | { kind: 'start' }
   | { kind: 'nextHand' }
   | { kind: 'leave' }
+  /** Host only: call (true) or cancel (false) the last round. */
+  | { kind: 'lastRound'; on: boolean }
   /** Register (or clear, with null) this seat's Web Push subscription for turn alerts. */
   | { kind: 'push'; subscription: PushSubscriptionJSONLike | null };
 

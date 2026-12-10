@@ -1,7 +1,7 @@
 // Server-authoritative rooms. Serverless-friendly: there is no game loop — every request "ticks" the
 // room, which lets bots (and bots covering for away players) take their turn when it is due.
 import {
-  Action, GameState, RuleSet, DEFAULT_RULES, SEATS, act, botAction, newGame, nextHand, viewFor,
+  Action, GameState, RuleSet, DEFAULT_RULES, SEATS, act, botAction, callLastRound, cancelLastRound, newGame, nextHand, viewFor,
 } from '@/engine';
 import type { ChatMessage, ClientCommand, PlayerInfo, PushSubscriptionJSONLike, RoomSnapshot } from '@/shared/protocol';
 import { store } from './store';
@@ -158,6 +158,13 @@ export async function command(code: string, tok: string, cmd: ClientCommand, vis
         afterMove(s, now);
         return;
       }
+      case 'lastRound': {
+        if (s.hostToken !== tok) throw new RoomError('Only the host can call the last round', 403);
+        if (!s.game) return;
+        s.game = cmd.on ? callLastRound(s.game) : cancelLastRound(s.game);
+        pushChat(s, seat, cmd.on ? 'Last round called' : 'Last round cancelled', now, true);
+        return;
+      }
       case 'nextHand': {
         if (!s.game || s.game.hand.phase !== 'done') return;
         if (!s.nextReady.includes(seat)) s.nextReady.push(seat);
@@ -239,6 +246,7 @@ function tick(s: RoomState, now: number): boolean {
   const h = s.game.hand;
   if (h.phase === 'done') {
     if (s.waiting?.length) { for (const w of [...s.waiting]) seatPlayer(s, w, now); return true; }
+    if (s.game.over) return false;
     const humans = s.players.map((p, i) => (p && !p.bot && !isAway(p, now) ? i : -1)).filter((i) => i >= 0);
     const allReady = humans.length > 0 && humans.every((i) => s.nextReady.includes(i));
     if (allReady || (s.handDoneAt !== null && now - s.handDoneAt > AUTO_NEXT_HAND_MS)) {
@@ -314,7 +322,7 @@ function snapshot(s: RoomState, version: number, seat: number, tok = ''): RoomSn
     code: s.code, version, status: s.status, rules: s.rules, mySeat: seat, players, chat: s.chat,
     waiting: !!waitingOf(s, tok),
     view: s.game ? (waitingOf(s, tok) ? watcherView(s.game, seat) : viewFor(s.game, seat)) : null,
-    nextHandAt: s.handDoneAt !== null ? s.handDoneAt + AUTO_NEXT_HAND_MS : null,
+    nextHandAt: s.handDoneAt !== null && !s.game?.over ? s.handDoneAt + AUTO_NEXT_HAND_MS : null,
   };
 }
 

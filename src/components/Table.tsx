@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Call, Card, SEATS, SeatView, SUIT_NAMES, cardLabel, isTrump, playSuit, sortHand, suitOf, Trick,
+  Call, Card, SEATS, SeatView, SUIT_NAMES, cardLabel, cardPoints, isTrump, playSuit, sortHand, suitOf, Trick,
 } from '@/engine';
 import type { TableController } from '@/client/controller';
 import { EMOTES, QUICK_LINES, type PlayerInfo } from '@/shared/protocol';
@@ -10,6 +10,7 @@ import { CardName, PlayingCard } from './Card';
 import { SettingsSheet, useSettings } from './Settings';
 import { PushToggle } from './PushToggle';
 
+const moneyFmt = (cents: number) => money(cents);
 export const money = (cents: number) => `${cents < 0 ? '−' : cents > 0 ? '+' : ''}$${(Math.abs(cents) / 100).toFixed(2)}`;
 const signed = (n: number) => (n > 0 ? `+${n}` : n < 0 ? `−${Math.abs(n)}` : '0');
 
@@ -40,6 +41,7 @@ export function Table({ ctl, onExit }: { ctl: TableController; onExit: () => voi
   const [selected, setSelected] = useState<Card[]>([]);
   const [pendingUnder, setPendingUnder] = useState<Call | null>(null);
   const [resultOpen, setResultOpen] = useState(true);
+  const [finalOpen, setFinalOpen] = useState(false);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [shake, setShake] = useState<Card | null>(null);
   const [swept, setSwept] = useState(-1);
@@ -243,13 +245,14 @@ export function Table({ ctl, onExit }: { ctl: TableController; onExit: () => voi
       </section>
 
       {v.phase === 'done' && v.result && resultOpen && (
-        <ResultSheet v={v} name={name} ctl={ctl} now={now} onClose={() => setResultOpen(false)} />
+        <ResultSheet v={v} name={name} ctl={ctl} now={now} onClose={() => setResultOpen(false)} onFinal={() => { setResultOpen(false); setFinalOpen(true); }} />
       )}
-      {v.phase === 'done' && !resultOpen && (
-        <button className="fab" onClick={() => setResultOpen(true)}>Show results</button>
+      {v.matchOver && finalOpen && <FinalSheet v={v} name={name} onExit={onExit} onClose={() => setFinalOpen(false)} />}
+      {v.phase === 'done' && !resultOpen && !finalOpen && (
+        <button className="fab" onClick={() => (v.matchOver ? setFinalOpen(true) : setResultOpen(true))}>{v.matchOver ? 'Final standings' : 'Show results'}</button>
       )}
 
-      {sheet === 'scores' && <ScoresSheet v={v} players={players} me={me} onClose={() => setSheet(null)} />}
+      {sheet === 'scores' && <ScoresSheet v={v} players={players} me={me} onClose={() => setSheet(null)} isHost={ctl.isHost} onLastRound={ctl.lastRound} />}
       {sheet === 'chat' && <ChatSheet ctl={ctl} onClose={() => setSheet(null)} />}
       {sheet === 'settings' && (
         <SettingsSheet onClose={() => setSheet(null)} rules={v.rules}
@@ -295,6 +298,12 @@ function CallBanner({ v, name }: { v: SeatView; name: (s: number) => string }) {
     <div className="call-banner">
       <div className="call-main">{main}{v.multiplier > 1 && <span className="chip warn">×{v.multiplier}</span>}</div>
       <div className="call-sub">{sub}{v.phase === 'playing' ? `, trick ${Math.min(v.trickNo, 6)} of 6` : ''}</div>
+      {v.endAfterHand && !v.matchOver && (
+        <div className="last-round">{(() => {
+          const left = v.endAfterHand - v.handNo + (v.phase === 'done' ? 0 : 1);
+          return left <= 1 ? (left === 1 ? 'Last hand of the match' : 'Match ends after this hand') : `Last round: ${left} hands to go`;
+        })()}</div>
+      )}
     </div>
   );
 }
@@ -459,7 +468,7 @@ function Hand({ handNo, cards, under, legal, selected, myTurn, phase, trumpHint,
   );
 }
 
-function ResultSheet({ v, name, ctl, now, onClose }: { v: SeatView; name: (s: number) => string; ctl: TableController; now: number; onClose: () => void }) {
+function ResultSheet({ v, name, ctl, now, onClose, onFinal }: { v: SeatView; name: (s: number) => string; ctl: TableController; now: number; onClose: () => void; onFinal: () => void }) {
   const r = v.result!;
   const secs = ctl.nextHandAt ? Math.max(0, Math.ceil((ctl.nextHandAt - now) / 1000)) : null;
   const team = (s: number) => r.mode === 'normal' ? s === r.picker || s === r.partner : r.leasterWinners.includes(s);
@@ -494,17 +503,98 @@ function ResultSheet({ v, name, ctl, now, onClose }: { v: SeatView; name: (s: nu
           ))}
         </tbody>
       </table>
-      {v.bury && v.bury.length > 0 && (
-        <div className="bury-row"><span className="dim">Buried</span>{v.bury.map((c) => <PlayingCard key={c} card={c} size="xs" />)}</div>
-      )}
+      <TheCount v={v} name={name} />
       <div className="actions">
-        <button className="btn primary wide" onClick={ctl.nextHand}>Deal the next hand{secs !== null ? ` (${secs}s)` : ''}</button>
+        {v.matchOver
+          ? <button className="btn primary wide" onClick={onFinal}>See the final standings</button>
+          : <button className="btn primary wide" onClick={ctl.nextHand}>Deal the next hand{secs !== null ? ` (${secs}s)` : ''}</button>}
       </div>
     </Sheet>
   );
 }
 
-function ScoresSheet({ v, players, me, onClose }: { v: SeatView; players: PlayerInfo[]; me: number; onClose: () => void }) {
+/** Each player's pile, grouped by side, with point subtotals, like turning the piles over to count. */
+function TheCount({ v, name }: { v: SeatView; name: (s: number) => string }) {
+  const r = v.result!;
+  const taken = v.takenCards;
+  if (!taken) return null;
+  const pile = (label: React.ReactNode, cards: Card[], key: string) => {
+    const sorted = [...cards].sort((a, b) => cardPoints(b) - cardPoints(a) || (isTrump(b) ? 1 : 0) - (isTrump(a) ? 1 : 0));
+    const pts = cards.reduce((x, c) => x + cardPoints(c), 0);
+    return (
+      <div className="pile" key={key}>
+        <div className="pile-head"><span>{label}</span><b>{pts}</b></div>
+        <div className="pile-cards">
+          {sorted.length === 0 ? <span className="dim">No tricks</span>
+            : sorted.map((c) => <PlayingCard key={c} card={c} size="xs" dim={cardPoints(c) === 0} />)}
+        </div>
+      </div>
+    );
+  };
+  if (r.mode === 'leaster') {
+    const last = v.lastTrick?.winner ?? null;
+    return (
+      <details className="count" open>
+        <summary>The count</summary>
+        <div className="side">
+          {[...Array(SEATS).keys()].map((s) => pile(<>{name(s)}{r.leasterWinners.includes(s) ? <span className="chip">won</span> : null}</>, taken[s], `p${s}`))}
+          {v.blindCards && v.blindCards.length > 0 && pile(<>Blind{last !== null ? `, to ${name(last)}` : ''}</>, v.blindCards, 'blind')}
+        </div>
+      </details>
+    );
+  }
+  const team = [r.picker!, ...(r.partner !== null ? [r.partner] : [])];
+  const defenders = [...Array(SEATS).keys()].filter((s) => !team.includes(s));
+  const defPts = 120 - (r.pickerTeamPoints ?? 0);
+  return (
+    <details className="count" open>
+      <summary>The count</summary>
+      <div className="side picker-side">
+        <div className="side-head"><span>Picker’s side</span><b>{r.pickerTeamPoints}</b></div>
+        {team.map((s) => pile(<>{name(s)} {s === r.picker ? '♛' : '✦'}</>, taken[s], `p${s}`))}
+        {v.bury && v.bury.length > 0 && pile('Buried', v.bury, 'bury')}
+      </div>
+      <div className="side">
+        <div className="side-head"><span>Defenders</span><b>{defPts}</b></div>
+        {defenders.map((s) => pile(name(s), taken[s], `p${s}`))}
+      </div>
+    </details>
+  );
+}
+
+function FinalSheet({ v, name, onExit, onClose }: { v: SeatView; name: (s: number) => string; onExit: () => void; onClose: () => void }) {
+  const order = [...Array(SEATS).keys()].sort((a, b) => v.totals[b] - v.totals[a] || v.centsTotals[b] - v.centsTotals[a]);
+  const top = order[0];
+  const money = v.rules.centsPerPoint > 0;
+  return (
+    <Sheet title="Match over" onClose={onClose}>
+      <div className="result-hero up">
+        <div className="result-amount">{money ? moneyFmt(v.centsTotals[top]) : signed(v.totals[top])}</div>
+        <div className="result-headline">{name(top)} {top === v.seat ? 'win' : 'wins'} the night after {v.history.length} {v.history.length === 1 ? 'hand' : 'hands'}</div>
+      </div>
+      <table className="result-table">
+        <thead><tr><th></th><th>Player</th><th>Points</th>{money && <th>Money</th>}</tr></thead>
+        <tbody>
+          {order.map((s, i) => (
+            <tr key={s} className={s === v.seat ? 'me' : ''}>
+              <td className="dim">{i + 1}</td>
+              <td>{name(s)}</td>
+              <td className={v.totals[s] > 0 ? 'pos' : v.totals[s] < 0 ? 'neg' : ''}>{signed(v.totals[s])}</td>
+              {money && <td className={v.centsTotals[s] > 0 ? 'pos' : v.centsTotals[s] < 0 ? 'neg' : ''}>{moneyFmt(v.centsTotals[s])}</td>}
+            </tr>
+          ))}
+        </tbody>
+      </table>
+      <div className="actions">
+        <button className="btn primary wide" onClick={onExit}>Leave the table</button>
+      </div>
+    </Sheet>
+  );
+}
+
+function ScoresSheet({ v, players, me, onClose, isHost, onLastRound }: {
+  v: SeatView; players: PlayerInfo[]; me: number; onClose: () => void; isHost: boolean; onLastRound?: (on: boolean) => void;
+}) {
   const order = [...Array(SEATS).keys()].sort((a, b) => v.totals[b] - v.totals[a]);
   return (
     <Sheet title="Scoreboard" onClose={onClose}>
@@ -521,6 +611,14 @@ function ScoresSheet({ v, players, me, onClose }: { v: SeatView; players: Player
           ))}
         </tbody>
       </table>
+      {!v.matchOver && onLastRound && (isHost ? (
+        v.endAfterHand
+          ? <button className="btn wide" onClick={() => onLastRound(false)}>Cancel the last round</button>
+          : <>
+              <button className="btn primary wide" onClick={() => onLastRound(true)}>Call the last round</button>
+              <p className="dim center">Play continues until everyone has dealt the same number of times{v.handNo % SEATS === 0 ? '. This is the last hand.' : `: ${Math.ceil(v.handNo / SEATS) * SEATS - v.handNo + 1} more hands, counting this one.`}</p>
+            </>
+      ) : <p className="dim center">{v.endAfterHand ? 'The host has called the last round.' : 'The host can call the last round from here.'}</p>)}
     </Sheet>
   );
 }

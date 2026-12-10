@@ -2,7 +2,7 @@
 // A TableController is what the table UI talks to. Local (vs computer) and online rooms both implement it.
 import { useCallback, useEffect, useRef, useState } from 'react';
 import {
-  Action, GameState, RuleSet, SEATS, act, botAction, newGame, nextHand, viewFor, SeatView,
+  Action, GameState, RuleSet, SEATS, act, botAction, callLastRound, cancelLastRound, newGame, nextHand, viewFor, SeatView,
 } from '@/engine';
 import type { ChatMessage, ClientCommand, PlayerInfo, RoomSnapshot } from '@/shared/protocol';
 import { PUSH_PREF, getSubscription, sendSubscription } from './push';
@@ -26,6 +26,8 @@ export interface TableController {
   nextHand(): void;
   start?(): void;
   leave?(): void;
+  /** Host only: call or cancel the last round. */
+  lastRound?(on: boolean): void;
 }
 
 const rnd = () => crypto.getRandomValues(new Uint32Array(1))[0] / 2 ** 32;
@@ -56,7 +58,8 @@ export function useLocalGame(rules: RuleSet, name: string): TableController {
       try { setGame(act(game, 0, a)); setError(null); } catch (e) { setError((e as Error).message); }
     },
     say: (text, emote) => setChat((c) => [...c.slice(-40), { id: Date.now(), seat: 0, name, text, emote, at: Date.now() }]),
-    nextHand: () => setGame((g) => (g.hand.phase === 'done' ? nextHand(g, rnd) : g)),
+    nextHand: () => setGame((g) => (g.hand.phase === 'done' && !g.over ? nextHand(g, rnd) : g)),
+    lastRound: (on) => setGame((g) => (on ? callLastRound(g) : cancelLastRound(g))),
   };
 }
 
@@ -87,7 +90,7 @@ export function useOnlineRoom(code: string): TableController {
       if (res.status === 403 || res.status === 404) setFatal(true);
       throw new Error(data.error ?? 'Request failed');
     }
-    setSnap((prev) => (prev && prev.version > data.version ? prev : data));
+    if (typeof data.version === 'number') setSnap((prev) => (prev && prev.version > data.version ? prev : data));
     return data as RoomSnapshot;
   }, [code]);
 
@@ -133,6 +136,7 @@ export function useOnlineRoom(code: string): TableController {
     say: (text, emote) => { send({ kind: 'chat', text, emote }); },
     nextHand: () => { send({ kind: 'nextHand' }); },
     start: () => { send({ kind: 'start' }); },
+    lastRound: (on) => { send({ kind: 'lastRound', on }); },
     leave: () => { send({ kind: 'leave' }).finally(() => localStorage.removeItem(tokenKey(code))); },
   };
 }

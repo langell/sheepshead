@@ -77,3 +77,27 @@ describe('joining a game in progress', () => {
     expect((await joinRoom(host.code, 'Other')).seat).toBe(late.seat);
   });
 });
+
+describe('last round on a table', () => {
+  it('only the host can call it, and no hand is dealt after the match ends', async () => {
+    const host = await createRoom('Host', {});
+    const guest = await joinRoom(host.code, 'Guest');
+    await command(host.code, host.token, { kind: 'start' });
+    await expect(command(host.code, guest.token, { kind: 'lastRound', on: true })).rejects.toThrow(/host/);
+    // Play to the end: hand 1 → called now, ends after hand 5.
+    let snap = await command(host.code, host.token, { kind: 'lastRound', on: true });
+    expect(snap.view!.endAfterHand).toBe(5);
+    for (let h = 1; h <= 5; h++) {
+      snap = await playOutHand(host.code, host.token);
+      if (h < 5) {
+        await command(host.code, guest.token, { kind: 'nextHand' });
+        snap = await command(host.code, host.token, { kind: 'nextHand' });
+      }
+    }
+    expect(snap.view!.matchOver).toBe(true);
+    expect(snap.nextHandAt).toBeNull();
+    clock += 60_000;
+    snap = await getSnapshot(host.code, host.token);
+    expect(snap.view!.handNo).toBe(5); // nothing new dealt
+  });
+});

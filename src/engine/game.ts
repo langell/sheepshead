@@ -36,6 +36,10 @@ export interface GameState {
   totals: number[];
   centsTotals: number[];
   history: HandResult[];
+  /** Set when the last round is called: the match ends after this hand number. */
+  endAfterHand?: number | null;
+  /** The last round has been played; no more hands are dealt. */
+  over?: boolean;
 }
 
 export function newGame(rules: RuleSet, seats: Seat[], rnd: Random, firstDealer = 0): GameState {
@@ -54,12 +58,33 @@ export function act(g: GameState, seat: number, a: Action): GameState {
     next.totals = g.totals.map((t, i) => t + hand.result!.score[i]);
     next.centsTotals = g.centsTotals.map((t, i) => t + hand.result!.cents[i]);
     next.history = [...g.history, hand.result];
+    if (g.endAfterHand && g.handNo >= g.endAfterHand) next.over = true;
   }
   return next;
 }
 
+/**
+ * Call the last round: play until every seat has dealt the same number of times
+ * (a multiple of five hands), finishing the current hand at minimum.
+ */
+export function callLastRound(g: GameState): GameState {
+  if (g.over) return g;
+  const end = Math.ceil(g.handNo / SEATS) * SEATS;
+  const next = { ...g, endAfterHand: end };
+  if (g.hand.phase === 'done' && g.handNo >= end) next.over = true;
+  return next;
+}
+
+export function cancelLastRound(g: GameState): GameState {
+  return g.over ? g : { ...g, endAfterHand: null };
+}
+
+/** Hands still to be dealt after the current one, once the last round is called. */
+export const handsLeft = (g: GameState) => (g.endAfterHand ? Math.max(0, g.endAfterHand - g.handNo) : null);
+
 export function nextHand(g: GameState, rnd: Random): GameState {
   if (g.hand.phase !== 'done') throw new Error('Hand still in progress');
+  if (g.over) throw new Error('The match is over');
   return { ...g, handNo: g.handNo + 1, hand: dealHand(shuffle(fullDeck(), rnd), nextSeat(g.hand.dealer), g.rules) };
 }
 
@@ -107,6 +132,13 @@ export interface SeatView {
   canCrack: boolean;
   canRecrack: boolean;
   result: HandResult | null;
+  /** When the hand is over: the cards each seat took, for counting. */
+  takenCards: Card[][] | null;
+  /** Leaster only: the blind, which goes to whoever took the last trick. */
+  blindCards: Card[] | null;
+  /** Last round: the hand number the match ends after (null if not called). */
+  endAfterHand: number | null;
+  matchOver: boolean;
   totals: number[];
   centsTotals: number[];
   history: HandResult[];
@@ -141,6 +173,10 @@ export function viewFor(g: GameState, seat: number): SeatView {
     canCrack: myTurn && h.phase === 'cracking' && h.crackedBy === null,
     canRecrack: myTurn && h.phase === 'cracking' && h.crackedBy !== null,
     result: h.result,
+    takenCards: done ? h.taken.map((t) => t.slice()) : null,
+    blindCards: done && h.mode === 'leaster' ? h.blind.slice() : null,
+    endAfterHand: g.endAfterHand ?? null,
+    matchOver: !!g.over,
     totals: g.totals, centsTotals: g.centsTotals, history: g.history,
   };
 }
