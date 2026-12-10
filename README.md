@@ -38,7 +38,8 @@ On iPhone, alerts work only after adding the app to the Home Screen (iOS 16.4+).
 - **No game loop.** Vercel functions are stateless, so every poll "ticks" the room: if a bot (or a bot covering an away player) is due to move, it moves then. Bot moves are paced ~0.85s, with a pause after each trick.
 - **Realtime = polling (1s)** because Vercel functions can't hold WebSockets. The `useOnlineRoom` hook is the only thing to swap for Ably/Pusher/Partykit later.
 - **Concurrency:** optimistic versioning on the room row; conflicting writes retry.
-- **Away:** a player who hasn't polled for 20s is played by a bot until they return (60s if they have turn alerts on, so the notification has time to bring them back). Late joiners take over a bot seat.
+- **Away:** a player who hasn't polled for 20s is played by a bot until they return (60s if they have turn alerts on, so the notification has time to bring them back).
+- **Late joiners** claim a bot seat but watch until the next deal (no private cards shown); between hands they sit down at once.
 
 ## Rule choices (most common Wisconsin play)
 - Deal 3-2-3 (blind after the first round); player left of the dealer acts and leads first.

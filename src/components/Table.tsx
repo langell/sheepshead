@@ -46,9 +46,10 @@ export function Table({ ctl, onExit }: { ctl: TableController; onExit: () => voi
   const now = useNow();
   const me = ctl.mySeat;
   const rel = (seat: number) => (seat - me + SEATS) % SEATS;
-  const myTurn = v.turn === me;
+  const watching = !!ctl.waiting;
+  const myTurn = v.turn === me && !watching;
   const players = ctl.players;
-  const name = (s: number) => (s === me ? 'You' : players[s]?.name ?? `Seat ${s + 1}`);
+  const name = (s: number) => (s === me && !watching ? 'You' : players[s]?.name ?? `Seat ${s + 1}`);
   const lastChatSeen = useRef(0);
   const [unread, setUnread] = useState(0);
 
@@ -78,7 +79,7 @@ export function Table({ ctl, onExit }: { ctl: TableController; onExit: () => voi
     if (p.picker === null && v.picker !== null && v.picker !== me) toast(`${name(v.picker)} picked`);
     if (!p.call && v.call && v.picker !== null) {
       if (v.picker !== me) toast(`${name(v.picker)} ${callText(v.call)}`, 'info', 2800);
-      if (v.iAmPartner) setTimeout(() => toast('You’re the secret partner. Keep it quiet.', 'big', 3000), 600);
+      if (v.iAmPartner && !watching) setTimeout(() => toast('You’re the secret partner. Keep it quiet.', 'big', 3000), 600);
     }
     if (p.crackedBy === null && v.crackedBy !== null) { sfx.crack(); toast(`${name(v.crackedBy)} cracked! Stakes ×2`, 'warn', 2600); }
     if (!p.recracked && v.recracked) { sfx.crack(); toast(`${name(v.picker!)} re-cracked! Stakes ×4`, 'warn', 2600); }
@@ -90,11 +91,11 @@ export function Table({ ctl, onExit }: { ctl: TableController; onExit: () => voi
     const vPlays = (v.current?.plays.length ?? 0) + v.trickNo * 10;
     if (vPlays > pPlays || (v.phase === 'done' && p.phase === 'playing')) sfx.card();
     if (v.trickNo > p.trickNo || (v.phase === 'done' && p.phase === 'playing')) setTimeout(() => sfx.trick(), 250);
-    if (v.turn === me && p.turn !== me && v.phase !== 'done') {
+    if (v.turn === me && p.turn !== me && v.phase !== 'done' && !watching) {
       sfx.turn();
       if (settings.haptics) navigator.vibrate?.(35);
     }
-    if (v.phase === 'done' && p.phase !== 'done' && v.result) setTimeout(() => (v.result!.score[me] >= 0 ? sfx.win() : sfx.lose()), 500);
+    if (v.phase === 'done' && p.phase !== 'done' && v.result && !watching) setTimeout(() => (v.result!.score[me] >= 0 ? sfx.win() : sfx.lose()), 500);
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [v]);
 
@@ -213,9 +214,11 @@ export function Table({ ctl, onExit }: { ctl: TableController; onExit: () => voi
       <section className="hand-zone">
         <div className="me-row">
           <SeatPlate pos={0} seat={me} v={v} p={players[me]} bubble={emoteBubble(me)} />
-          <StatusLine v={v} name={name} myTurn={myTurn} />
+          {watching
+            ? <div className="status mine">You’ll take {players[me]?.name}’s seat when the next hand is dealt</div>
+            : <StatusLine v={v} name={name} myTurn={myTurn} />}
         </div>
-        {myTurn && (
+        {myTurn && !watching && (
           <ActionBar
             v={v} selected={selected} pendingUnder={pendingUnder}
             onCall={(c) => {
@@ -322,6 +325,7 @@ function SeatPlate({ pos, seat, v, p, bubble }: { pos: number; seat: number; v: 
           <span className="plate-name">{nm}{p?.away && <span className="plate-away">away</span>}</span>
           {isPicker && <span className="plate-role">{v.call?.kind === 'alone' ? 'Picker, alone' : 'Picker'}</span>}
           {isPartner && <span className="plate-role">Partner</span>}
+          {p?.joining && <span className="plate-role">{p.joining} sits in next hand</span>}
         </div>
       )}
       <div className="seat-meta">

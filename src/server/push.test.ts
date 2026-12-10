@@ -44,8 +44,11 @@ describe('turn alerts', () => {
     clock += 30_000; snap = await getSnapshot(host.code, host.token);
     expect(snap.players[1].away).toBe(true);
     expect(snap.view!.turn).toBe(1);
+    const progress = (v: typeof snap.view) => JSON.stringify([v!.phase, v!.turn, v!.passed, v!.picker, v!.trickNo, v!.current?.plays.length, v!.crackedBy]);
+    const before = progress(snap.view);
     clock += 35_000; snap = await getSnapshot(host.code, host.token);
-    expect(snap.view!.turn).not.toBe(1);
+    // After the 60s grace a computer player has made the guest's decision, whatever it was.
+    expect(progress(snap.view)).not.toBe(before);
   });
 
   it('does not alert a player who is looking at the table', async () => {

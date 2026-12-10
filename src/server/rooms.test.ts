@@ -70,14 +70,6 @@ describe('rooms', () => {
     expect(moved).toBe(true);
   });
 
-  it('a late joiner takes over a bot seat', async () => {
-    const host = await createRoom('A', {});
-    await command(host.code, host.token, { kind: 'start' });
-    const late = await joinRoom(host.code, 'Late');
-    const snap = await getSnapshot(host.code, late.token);
-    expect(snap.players[late.seat]).toMatchObject({ name: 'Late', bot: false });
-  });
-
   it('rejects unknown rooms and strangers', async () => {
     await expect(getSnapshot('ZZZZ', 'x')).rejects.toThrow(/not found/);
     const host = await createRoom('A', {});

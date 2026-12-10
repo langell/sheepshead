@@ -21,6 +21,8 @@ export interface PlayerInfo {
   /** Human whose seat is temporarily being played by a bot. */
   away: boolean;
   host: boolean;
+  /** Name of someone who joined mid-hand and takes this seat next hand. */
+  joining?: string;
 }
 
 export interface RoomSnapshot {
@@ -29,6 +31,8 @@ export interface RoomSnapshot {
   status: 'lobby' | 'playing';
   rules: RuleSet;
   mySeat: number;
+  /** I joined mid-hand: watching until the next deal, when I take over mySeat. */
+  waiting: boolean;
   players: PlayerInfo[];
   chat: ChatMessage[];
   view: SeatView | null;

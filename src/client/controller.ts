@@ -15,6 +15,8 @@ export interface TableController {
   players: PlayerInfo[];
   chat: ChatMessage[];
   mySeat: number;
+  /** Joined mid-hand: watching until the next deal. */
+  waiting?: boolean;
   rules: RuleSet | null;
   nextHandAt: number | null;
   error: string | null;
@@ -124,7 +126,7 @@ export function useOnlineRoom(code: string): TableController {
   return {
     mode: 'online', code,
     status: fatal ? 'error' : !snap ? 'loading' : snap.status,
-    view: snap?.view ?? null, players: snap?.players ?? [], chat: snap?.chat ?? [], mySeat,
+    view: snap?.view ?? null, players: snap?.players ?? [], chat: snap?.chat ?? [], mySeat, waiting: !!snap?.waiting,
     rules: snap?.rules ?? null, nextHandAt: snap?.nextHandAt ?? null, error,
     isHost: !!snap?.players[mySeat]?.host,
     act: (a) => { send({ kind: 'action', action: a }); },

@@ -32,7 +32,11 @@ export interface RoomState {
   nextReady: number[];
   /** When the current turn began (for the grace period before a bot covers a notified player). */
   turnSince?: number;
+  /** People who joined mid-hand: they take over a bot seat when the next hand is dealt. */
+  waiting?: WaitingPlayer[];
 }
+
+export interface WaitingPlayer { seat: number; name: string; token: string; lastSeen: number; push?: PushSubscriptionJSONLike | null }
 
 export const AWAY_AFTER_MS = 20_000;
 /** A player with turn alerts on gets this long to come back before a bot plays for them. */
@@ -85,15 +89,29 @@ export async function joinRoom(codeIn: string, name: string, existing?: string) 
     if (existing) {
       const seat = s.players.findIndex((p) => p && !p.bot && p.token === existing);
       if (seat >= 0) { s.players[seat]!.lastSeen = now; result = { token: existing, seat }; return; }
+      const w = (s.waiting ?? []).find((x) => x.token === existing);
+      if (w) { w.lastSeen = now; result = { token: existing, seat: w.seat }; return; }
     }
     const t = token();
-    // Lobby: first open seat. In play: take over a bot seat.
-    let seat = s.players.findIndex((p) => p === null);
-    if (s.status === 'playing') seat = s.players.findIndex((p) => p?.bot);
+    const nm = cleanName(name);
+    if (s.status === 'lobby') {
+      const seat = s.players.findIndex((p) => p === null);
+      if (seat < 0) throw new RoomError('This table is full', 409);
+      s.players[seat] = { name: nm, token: t, bot: false, lastSeen: now };
+      pushChat(s, seat, `${nm} joined`, now, true);
+      result = { token: t, seat };
+      return;
+    }
+    // In play: claim a computer player's seat. Mid-hand, the computer finishes the hand first.
+    const taken = new Set((s.waiting ?? []).map((w) => w.seat));
+    const seat = s.players.findIndex((p, i) => p?.bot && !taken.has(i));
     if (seat < 0) throw new RoomError('This table is full', 409);
-    s.players[seat] = { name: cleanName(name), token: t, bot: false, lastSeen: now };
-    if (s.game) s.game = { ...s.game, seats: s.game.seats.map((x, i) => (i === seat ? { name: cleanName(name), bot: false } : x)) };
-    pushChat(s, seat, `${cleanName(name)} joined`, now, true);
+    if (s.game!.hand.phase === 'done') {
+      seatPlayer(s, { seat, name: nm, token: t, lastSeen: now }, now);
+    } else {
+      s.waiting = [...(s.waiting ?? []), { seat, name: nm, token: t, lastSeen: now }];
+      pushChat(s, seat, `${nm} joined and takes ${s.players[seat]!.name}’s seat next hand`, now, true, nm);
+    }
     result = { token: t, seat };
   });
   return { code, ...result! };
@@ -101,12 +119,22 @@ export async function joinRoom(codeIn: string, name: string, existing?: string) 
 
 export async function getSnapshot(code: string, tok: string, visible = true): Promise<RoomSnapshot> {
   const { state, version } = await mutate(code.toUpperCase(), (s, now) => { touch(s, tok, now, visible); }, { lazy: true });
-  return snapshot(state, version, seatOf(state, tok));
+  return snapshot(state, version, seatOf(state, tok), tok);
 }
 
-export async function command(code: string, tok: string, cmd: ClientCommand, visible = true): Promise<RoomSnapshot> {
+export async function command(code: string, tok: string, cmd: Exclude<ClientCommand, { kind: 'leave' }>, visible?: boolean): Promise<RoomSnapshot>;
+export async function command(code: string, tok: string, cmd: ClientCommand, visible?: boolean): Promise<RoomSnapshot | { left: true }>;
+export async function command(code: string, tok: string, cmd: ClientCommand, visible = true): Promise<RoomSnapshot | { left: true }> {
   const { state, version } = await mutate(code.toUpperCase(), (s, now) => {
     const seat = touch(s, tok, now, visible);
+    const w = waitingOf(s, tok);
+    if (w) {
+      if (cmd.kind === 'chat') { const text = String(cmd.text ?? '').trim().slice(0, 200); if (text) pushChat(s, seat, text, now, !!cmd.emote, w.name); return; }
+      if (cmd.kind === 'push') { w.push = validSub(cmd.subscription); return; }
+      if (cmd.kind === 'leave') { s.waiting = (s.waiting ?? []).filter((x) => x !== w); pushChat(s, seat, `${w.name} left`, now, true, w.name); return; }
+      if (cmd.kind === 'action') throw new RoomError('You’ll start playing when the next hand is dealt', 409);
+      return;
+    }
     switch (cmd.kind) {
       case 'chat': {
         const text = String(cmd.text ?? '').trim().slice(0, 200);
@@ -136,9 +164,7 @@ export async function command(code: string, tok: string, cmd: ClientCommand, vis
         return;
       }
       case 'push': {
-        const sub = cmd.subscription;
-        const ok = sub && typeof sub.endpoint === 'string' && sub.endpoint.startsWith('https://') && sub.keys?.p256dh && sub.keys?.auth;
-        s.players[seat]!.push = ok ? { endpoint: sub.endpoint, keys: { p256dh: String(sub.keys.p256dh), auth: String(sub.keys.auth) } } : null;
+        s.players[seat]!.push = validSub(cmd.subscription);
         return;
       }
       case 'leave': {
@@ -154,26 +180,46 @@ export async function command(code: string, tok: string, cmd: ClientCommand, vis
       }
     }
   });
-  return snapshot(state, version, seatOf(state, tok));
+  if (cmd.kind === 'leave') return { left: true };
+  return snapshot(state, version, seatOf(state, tok), tok);
 }
 
 // ---------------------------------------------------------------- internals
 
+function validSub(sub: PushSubscriptionJSONLike | null | undefined): PushSubscriptionJSONLike | null {
+  const ok = sub && typeof sub.endpoint === 'string' && sub.endpoint.startsWith('https://') && sub.keys?.p256dh && sub.keys?.auth;
+  return ok ? { endpoint: sub.endpoint, keys: { p256dh: String(sub.keys.p256dh), auth: String(sub.keys.auth) } } : null;
+}
+
+const waitingOf = (s: RoomState, tok: string) => (tok ? (s.waiting ?? []).find((w) => w.token === tok) : undefined);
+
 function seatOf(s: RoomState, tok: string) {
   const seat = s.players.findIndex((p) => p && !p.bot && p.token === tok);
-  if (seat < 0) throw new RoomError('You are not seated at this table', 403);
-  return seat;
+  if (seat >= 0) return seat;
+  const w = waitingOf(s, tok);
+  if (w) return w.seat;
+  throw new RoomError('You are not seated at this table', 403);
 }
 
 function touch(s: RoomState, tok: string, now: number, visible = true) {
+  const w = waitingOf(s, tok);
+  if (w) { w.lastSeen = now; return w.seat; }
   const seat = seatOf(s, tok);
   s.players[seat]!.lastSeen = now;
   s.players[seat]!.hidden = !visible;
   return seat;
 }
 
-function pushChat(s: RoomState, seat: number, text: string, now: number, emote: boolean) {
-  s.chat.push({ id: ++s.chatSeq, seat, name: s.players[seat]?.name ?? '', text, emote, at: now });
+/** A waiting player takes over their bot seat (between hands). */
+function seatPlayer(s: RoomState, w: WaitingPlayer, now: number) {
+  s.players[w.seat] = { name: w.name, token: w.token, bot: false, lastSeen: w.lastSeen, push: w.push ?? null };
+  if (s.game) s.game = { ...s.game, seats: s.game.seats.map((x, i) => (i === w.seat ? { name: w.name, bot: false } : x)) };
+  s.waiting = (s.waiting ?? []).filter((x) => x.token !== w.token);
+  pushChat(s, w.seat, `${w.name} sat down`, now, true);
+}
+
+function pushChat(s: RoomState, seat: number, text: string, now: number, emote: boolean, nameOverride?: string) {
+  s.chat.push({ id: ++s.chatSeq, seat, name: nameOverride ?? s.players[seat]?.name ?? '', text, emote, at: now });
   if (s.chat.length > CHAT_KEEP) s.chat = s.chat.slice(-CHAT_KEEP);
 }
 
@@ -192,6 +238,7 @@ function tick(s: RoomState, now: number): boolean {
   if (s.status !== 'playing' || !s.game) return false;
   const h = s.game.hand;
   if (h.phase === 'done') {
+    if (s.waiting?.length) { for (const w of [...s.waiting]) seatPlayer(s, w, now); return true; }
     const humans = s.players.map((p, i) => (p && !p.bot && !isAway(p, now) ? i : -1)).filter((i) => i >= 0);
     const allReady = humans.length > 0 && humans.every((i) => s.nextReady.includes(i));
     if (allReady || (s.handDoneAt !== null && now - s.handDoneAt > AUTO_NEXT_HAND_MS)) {
@@ -257,15 +304,27 @@ function collectPushes(s: RoomState, now: number): PushJob[] {
   }];
 }
 
-function snapshot(s: RoomState, version: number, seat: number): RoomSnapshot {
+function snapshot(s: RoomState, version: number, seat: number, tok = ''): RoomSnapshot {
   const now = Date.now();
   const players: PlayerInfo[] = s.players.map((p, i) => ({
     seat: i, name: p?.name ?? '', bot: !p || p.bot, away: isAway(p, now), host: !!p && p.token === s.hostToken,
+    joining: (s.waiting ?? []).find((w) => w.seat === i)?.name,
   }));
   return {
     code: s.code, version, status: s.status, rules: s.rules, mySeat: seat, players, chat: s.chat,
-    view: s.game ? viewFor(s.game, seat) : null,
+    waiting: !!waitingOf(s, tok),
+    view: s.game ? (waitingOf(s, tok) ? watcherView(s.game, seat) : viewFor(s.game, seat)) : null,
     nextHandAt: s.handDoneAt !== null ? s.handDoneAt + AUTO_NEXT_HAND_MS : null,
+  };
+}
+
+/** What a mid-hand joiner sees: the table, but none of the seat's private information. */
+function watcherView(g: GameState, seat: number) {
+  const v = viewFor(g, seat);
+  const revealed = v.partnerRevealed || v.call?.kind === 'alone' || v.phase === 'done';
+  return {
+    ...v, myHand: [], myUnder: null, legal: [], calls: [], canCrack: false, canRecrack: false,
+    iAmPartner: false, bury: v.phase === 'done' ? v.bury : null, partner: revealed ? v.partner : null,
   };
 }
 
