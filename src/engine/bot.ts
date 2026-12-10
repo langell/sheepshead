@@ -29,7 +29,21 @@ function crackWorthy(hand: Card[]): boolean {
   return trumps.length >= 3 && queens >= 2;
 }
 
-export function botAction(v: SeatView): Action {
+export type BotLevel = 'easy' | 'normal';
+
+/**
+ * Easy computer players (practice only) pick a little more timidly and play a random legal
+ * card about half the time, so beginners can win hands while they learn.
+ */
+export function botAction(v: SeatView, level: BotLevel = 'normal', rnd: () => number = Math.random): Action {
+  if (level === 'easy') {
+    if (v.phase === 'playing' && v.legal.length > 1 && rnd() < 0.5) {
+      const opts = v.legal.filter((c) => c !== v.myUnder);
+      return { type: 'play', card: (opts.length ? opts : v.legal)[Math.floor(rnd() * (opts.length || v.legal.length))] };
+    }
+    if (v.phase === 'cracking') return { type: 'noCrack' };
+    if (v.phase === 'picking') return strength(v.myHand) >= BOT_TUNING.pick + 1.2 || (v.seat === v.dealer && strength(v.myHand) >= BOT_TUNING.pickDealer) ? { type: 'pick' } : { type: 'pass' };
+  }
   switch (v.phase) {
     case 'picking': {
       const isDealer = v.seat === v.dealer;

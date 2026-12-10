@@ -1,6 +1,6 @@
 // Minimal offline support: cache the app shell and static assets; API calls always go to the network.
-const CACHE = 'sheepshead-v2';
-const SHELL = ['/', '/play', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png'];
+const CACHE = 'sheepshead-v3';
+const SHELL = ['/', '/play', '/rules', '/cards', '/manifest.webmanifest', '/icons/icon-192.png', '/icons/icon-512.png'];
 
 self.addEventListener('install', (e) => {
   e.waitUntil(caches.open(CACHE).then((c) => c.addAll(SHELL)).then(() => self.skipWaiting()));

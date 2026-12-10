@@ -5,10 +5,11 @@ import { tokenKey, useOnlineRoom } from '@/client/controller';
 import { Table } from '@/components/Table';
 import { Lobby } from '@/components/Lobby';
 import type { RuleSet } from '@/engine';
+import { forgetTable, rememberTable } from '@/client/recent';
 
 interface Info {
   code: string; status: 'lobby' | 'playing'; rules: RuleSet; host: string | null; players: string[];
-  openSeats: number; handInProgress: boolean; over: boolean;
+  openSeats: number; handInProgress: boolean; over: boolean; locked: boolean;
 }
 
 export default function RoomPage({ params }: { params: Promise<{ code: string }> }) {
@@ -31,8 +32,8 @@ export default function RoomPage({ params }: { params: Promise<{ code: string }>
     fetch(`/api/rooms/${code}/join`, { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ token: tok, rejoin: true }) })
       .then((r) => r.json().then((d) => ({ ok: r.ok, d })))
       .then(({ ok, d }) => {
-        if (ok) { localStorage.setItem(tokenKey(code), d.token); setSeated(true); return; }
-        localStorage.removeItem(tokenKey(code));
+        if (ok) { localStorage.setItem(tokenKey(code), d.token); rememberTable(code); setSeated(true); return; }
+        forgetTable(code);
         setSeated(false);
         loadInfo();
       });
@@ -49,6 +50,7 @@ export default function RoomPage({ params }: { params: Promise<{ code: string }>
     setBusy(false);
     if (!r.ok) { setErr(d.error); return; }
     localStorage.setItem(tokenKey(code), d.token);
+    rememberTable(code);
     setSeated(true);
   };
 
@@ -56,6 +58,7 @@ export default function RoomPage({ params }: { params: Promise<{ code: string }>
   if (!seated) {
     const full = info && info.openSeats === 0;
     const closed = info?.over;
+    const locked = info?.locked;
     return (
       <div className="home">
         <div className="home-hero">
@@ -77,6 +80,7 @@ export default function RoomPage({ params }: { params: Promise<{ code: string }>
             </div>
           )}
           {closed ? <p className="error-line">This match is over.</p>
+            : locked ? <p className="error-line">The host has locked this table, so new players can’t join right now.</p>
             : full ? <p className="error-line">This table is full.</p>
             : (
               <>
@@ -107,11 +111,17 @@ function Room({ code }: { code: string }) {
   if (ctl.status === 'loading') return <div className="center-screen">Connecting…</div>;
   if (ctl.status === 'error') return (
     <div className="center-screen">
+      <ForgetOnMount code={code} />
       <p>{ctl.error ?? 'This table is no longer available.'}</p>
       <button className="btn primary" onClick={() => router.push('/')}>Home</button>
     </div>
   );
-  const exit = () => { if (confirm('Leave the table? A computer player will take your seat.')) { ctl.leave?.(); router.push('/'); } };
+  const exit = () => { if (confirm('Leave the table? A computer player will take your seat.')) { ctl.leave?.(); forgetTable(code); router.push('/'); } };
   if (ctl.status === 'lobby') return <Lobby ctl={ctl} onExit={exit} />;
   return <Table ctl={ctl} onExit={() => router.push('/')} />;
+}
+
+function ForgetOnMount({ code }: { code: string }) {
+  useEffect(() => { forgetTable(code); }, [code]);
+  return null;
 }

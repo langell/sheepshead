@@ -1,7 +1,7 @@
 'use client';
 import { useEffect, useMemo, useRef, useState } from 'react';
 import {
-  Call, Card, SEATS, SeatView, SUIT_NAMES, cardLabel, cardPoints, isTrump, playSuit, sortHand, suitOf, Trick,
+  Call, Card, HandResult, SEATS, SeatView, SUIT_NAMES, cardLabel, cardPoints, isTrump, playSuit, sortHand, suitOf, Trick,
 } from '@/engine';
 import type { TableController } from '@/client/controller';
 import { EMOTES, QUICK_LINES, type PlayerInfo } from '@/shared/protocol';
@@ -42,6 +42,8 @@ export function Table({ ctl, onExit }: { ctl: TableController; onExit: () => voi
   const [pendingUnder, setPendingUnder] = useState<Call | null>(null);
   const [resultOpen, setResultOpen] = useState(true);
   const [finalOpen, setFinalOpen] = useState(false);
+  const [reviewHand, setReviewHand] = useState<number | null>(null);
+  const [hintCard, setHintCard] = useState<Card | null>(null);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [shake, setShake] = useState<Card | null>(null);
   const [swept, setSwept] = useState(-1);
@@ -74,7 +76,11 @@ export function Table({ ctl, onExit }: { ctl: TableController; onExit: () => voi
     const p = prev.current;
     prev.current = v;
     if (!p || p.handNo !== v.handNo) {
-      if (p && p.handNo !== v.handNo) toast(`Hand ${v.handNo}: ${name(v.dealer)} ${v.dealer === me ? 'deal' : 'deals'}`);
+      if (p && p.handNo !== v.handNo) {
+        toast(`Hand ${v.handNo}: ${name(v.dealer)} ${v.dealer === me ? 'deal' : 'deal' + 's'}`);
+        if (v.multiplier > 1) toast(`Doubler: this hand counts ×${v.multiplier}`, 'big', 3000);
+      }
+      setHintCard(null);
       return;
     }
     if (p.mode !== 'leaster' && v.mode === 'leaster') toast('Everyone passed. It’s a Leaster!', 'big', 2600);
@@ -101,7 +107,7 @@ export function Table({ ctl, onExit }: { ctl: TableController; onExit: () => voi
     // eslint-disable-next-line react-hooks/exhaustive-deps
   }, [v]);
 
-  useEffect(() => { setSelected([]); setPendingUnder(null); }, [v.phase, v.turn, v.handNo]);
+  useEffect(() => { setSelected([]); setPendingUnder(null); setHintCard(null); }, [v.phase, v.turn, v.handNo]);
   useEffect(() => { if (v.phase === 'done') setResultOpen(true); }, [v.phase, v.handNo]);
   useEffect(() => {
     const last = ctl.chat.at(-1)?.id ?? 0;
@@ -144,6 +150,13 @@ export function Table({ ctl, onExit }: { ctl: TableController; onExit: () => voi
     }
   };
 
+  // Turn clock: seconds left for whoever's turn it is (online tables).
+  const clock = ctl.turnDeadline ? Math.max(0, Math.ceil((ctl.turnDeadline - now) / 1000)) : null;
+  const lastTick = useRef<number | null>(null);
+  useEffect(() => {
+    if (myTurn && clock !== null && clock <= 10 && clock > 0 && lastTick.current !== clock) { lastTick.current = clock; if (clock <= 5) sfx.card(); }
+  }, [clock, myTurn]);
+
   const emoteBubble = (seat: number) => {
     const m = [...ctl.chat].reverse().find((x) => x.seat === seat && now - x.at < 3500 && x.text.length <= 14);
     return m ? m.text : null;
@@ -172,7 +185,7 @@ export function Table({ ctl, onExit }: { ctl: TableController; onExit: () => voi
 
         {[1, 2, 3, 4].map((r) => {
           const seat = (me + r) % SEATS;
-          return <SeatPlate key={seat} pos={r} seat={seat} v={v} p={players[seat]} bubble={emoteBubble(seat)} />;
+          return <SeatPlate key={seat} pos={r} seat={seat} v={v} p={players[seat]} bubble={emoteBubble(seat)} clock={v.turn === seat ? clock : null} />;
         })}
 
         <div className="trick-area" onClick={() => v.lastTrick && setSheet('lastTrick')}>
@@ -218,7 +231,20 @@ export function Table({ ctl, onExit }: { ctl: TableController; onExit: () => voi
           <SeatPlate pos={0} seat={me} v={v} p={players[me]} bubble={emoteBubble(me)} />
           {watching
             ? <div className="status mine">You’ll take {players[me]?.name}’s seat when the next hand is dealt</div>
-            : <StatusLine v={v} name={name} myTurn={myTurn} />}
+            : <StatusLine v={v} name={name} myTurn={myTurn} clock={clock} />}
+        </div>
+        <div className="tools-row">
+          {v.lastTrick && v.phase === 'playing' && <button className="mini-btn" onClick={() => setSheet('lastTrick')}>Last trick</button>}
+          {ctl.hint && myTurn && v.phase !== 'done' && (
+            <button className="mini-btn" onClick={() => {
+              const a = ctl.hint!();
+              if (!a) return;
+              if (a.type === 'play') { setHintCard(a.card); toast(`Try the ${cardLabel(a.card)}`); }
+              else if (a.type === 'bury') { setSelected([...a.cards]); toast(`Try burying ${a.cards.map(cardLabel).join(' and ')}`); }
+              else if (a.type === 'call') toast(a.call.kind === 'alone' ? 'Try going alone' : `Try calling the ${cardLabel(a.call.card)}`);
+              else toast({ pick: 'Try picking up the blind', pass: 'Try passing', crack: 'Try cracking', recrack: 'Try re-cracking', noCrack: 'Try passing on the crack' }[a.type] ?? '');
+            }}>Suggest a play</button>
+          )}
         </div>
         {myTurn && !watching && (
           <ActionBar
@@ -235,7 +261,7 @@ export function Table({ ctl, onExit }: { ctl: TableController; onExit: () => voi
         {ctl.error && <div className="error-line">{ctl.error}</div>}
         <Hand
           handNo={v.handNo} cards={hand} under={v.myUnder} legal={legal} selected={selected} myTurn={myTurn} phase={v.phase}
-          trumpHint={settings.trumpHint} onTap={tapCard} picking={!!pendingUnder} shake={shake}
+          trumpHint={settings.trumpHint} onTap={tapCard} picking={!!pendingUnder} shake={shake} hintCard={hintCard}
         />
         {ctl.mode === 'online' && (
           <div className="emote-row">
@@ -247,12 +273,15 @@ export function Table({ ctl, onExit }: { ctl: TableController; onExit: () => voi
       {v.phase === 'done' && v.result && resultOpen && (
         <ResultSheet v={v} name={name} ctl={ctl} now={now} onClose={() => setResultOpen(false)} onFinal={() => { setResultOpen(false); setFinalOpen(true); }} />
       )}
-      {v.matchOver && finalOpen && <FinalSheet v={v} name={name} onExit={onExit} onClose={() => setFinalOpen(false)} />}
+      {v.matchOver && finalOpen && <FinalSheet v={v} name={name} ctl={ctl} onExit={onExit} onClose={() => setFinalOpen(false)} />}
       {v.phase === 'done' && !resultOpen && !finalOpen && (
         <button className="fab" onClick={() => (v.matchOver ? setFinalOpen(true) : setResultOpen(true))}>{v.matchOver ? 'Final standings' : 'Show results'}</button>
       )}
 
-      {sheet === 'scores' && <ScoresSheet v={v} players={players} me={me} onClose={() => setSheet(null)} isHost={ctl.isHost} onLastRound={ctl.lastRound} />}
+      {sheet === 'scores' && <ScoresSheet v={v} ctl={ctl} name={name} onClose={() => setSheet(null)} onOpenHand={(i) => { setReviewHand(i); setSheet(null); }} />}
+      {reviewHand !== null && v.history[reviewHand] && (
+        <HandReview r={v.history[reviewHand]} index={reviewHand} name={name} onClose={() => { setReviewHand(null); setSheet('scores'); }} />
+      )}
       {sheet === 'chat' && <ChatSheet ctl={ctl} onClose={() => setSheet(null)} />}
       {sheet === 'settings' && (
         <SettingsSheet onClose={() => setSheet(null)} rules={v.rules}
@@ -312,7 +341,7 @@ function MiniCard({ card }: { card: Card }) {
   return <span className="mini-card"><CardName card={card} /></span>;
 }
 
-function SeatPlate({ pos, seat, v, p, bubble }: { pos: number; seat: number; v: SeatView; p?: PlayerInfo; bubble: string | null }) {
+function SeatPlate({ pos, seat, v, p, bubble, clock }: { pos: number; seat: number; v: SeatView; p?: PlayerInfo; bubble: string | null; clock?: number | null }) {
   const isTurn = v.turn === seat;
   const nm = pos === 0 ? 'You' : p?.name ?? '…';
   const count = v.handCounts[seat];
@@ -328,6 +357,7 @@ function SeatPlate({ pos, seat, v, p, bubble }: { pos: number; seat: number; v: 
         {isPicker && <span className="role-badge picker" title="Picker">♛</span>}
         {isPartner && <span className="role-badge partner" title="Partner">✦</span>}
         {p?.bot && pos !== 0 && <span className="bot-badge" title="Computer player">CPU</span>}
+        {clock != null && clock <= 15 && <span className={`clock-badge ${clock <= 5 ? 'urgent' : ''}`}>{clock}s</span>}
       </div>
       {pos !== 0 && (
         <div className="plate">
@@ -351,13 +381,13 @@ function SeatPlate({ pos, seat, v, p, bubble }: { pos: number; seat: number; v: 
   );
 }
 
-function StatusLine({ v, name, myTurn }: { v: SeatView; name: (s: number) => string; myTurn: boolean }) {
+function StatusLine({ v, name, myTurn, clock }: { v: SeatView; name: (s: number) => string; myTurn: boolean; clock: number | null }) {
   let text = '';
   const who = v.turn !== null ? name(v.turn) : '';
   if (v.phase === 'done') text = v.result?.summary ?? 'Hand over';
   else if (myTurn) {
     text = {
-      picking: v.seat === v.dealer ? 'Pick, or pass into a Leaster' : 'Pick up the blind?',
+      picking: v.seat === v.dealer ? (v.rules.noPick === 'doublers' ? 'Pick, or pass for a doubler' : 'Pick, or pass into a Leaster') : 'Pick up the blind?',
       calling: 'Choose your partner',
       burying: 'Choose 2 cards to bury',
       cracking: v.canRecrack ? `${name(v.crackedBy!)} cracked. Re-crack?` : 'Crack to double the stakes?',
@@ -371,7 +401,8 @@ function StatusLine({ v, name, myTurn }: { v: SeatView; name: (s: number) => str
     ? (v.picker === v.seat ? <span className="chip picker">You’re the picker</span>
       : v.iAmPartner ? <span className="chip partner">{v.partnerRevealed ? 'You’re the partner' : 'Secret partner'}</span> : null)
     : null;
-  return <div className={`status ${myTurn ? 'mine' : ''}`}>{text}{role}</div>;
+  const timer = myTurn && clock !== null ? <span className={`chip clock ${clock <= 10 ? 'warn' : ''}`}>{Math.floor(clock / 60)}:{String(clock % 60).padStart(2, '0')}</span> : null;
+  return <div className={`status ${myTurn ? 'mine' : ''}`}>{text}{timer}{role}</div>;
 }
 
 function ActionBar({ v, selected, pendingUnder, onCall, onConfirmUnder, onCancelUnder, act }: {
@@ -383,7 +414,7 @@ function ActionBar({ v, selected, pendingUnder, onCall, onConfirmUnder, onCancel
       return (
         <div className="actions">
           <button className="btn primary" onClick={() => act({ type: 'pick' })}>Pick up the blind</button>
-          <button className="btn" onClick={() => act({ type: 'pass' })}>{v.seat === v.dealer ? 'Pass (Leaster)' : 'Pass'}</button>
+          <button className="btn" onClick={() => act({ type: 'pass' })}>{v.seat === v.dealer ? (v.rules.noPick === 'doublers' ? 'Pass (doubler)' : 'Pass (Leaster)') : 'Pass'}</button>
         </div>
       );
     case 'calling':
@@ -430,9 +461,9 @@ function ActionBar({ v, selected, pendingUnder, onCall, onConfirmUnder, onCancel
   }
 }
 
-function Hand({ handNo, cards, under, legal, selected, myTurn, phase, trumpHint, onTap, picking, shake }: {
+function Hand({ handNo, cards, under, legal, selected, myTurn, phase, trumpHint, onTap, picking, shake, hintCard }: {
   handNo: number; cards: Card[]; under: Card | null; legal: Set<Card>; selected: Card[]; myTurn: boolean; phase: SeatView['phase'];
-  trumpHint: boolean; onTap: (c: Card) => void; picking: boolean; shake: Card | null;
+  trumpHint: boolean; onTap: (c: Card) => void; picking: boolean; shake: Card | null; hintCard?: Card | null;
 }) {
   const ref = useRef<HTMLDivElement>(null);
   const [w, setW] = useState(360);
@@ -456,7 +487,7 @@ function Hand({ handNo, cards, under, legal, selected, myTurn, phase, trumpHint,
         const sel = selected.includes(c);
         const isLegal = playing && legal.has(c);
         return (
-          <div key={`${handNo}-${c}`} className={`hand-slot ${shake === c ? 'shake' : ''}`}
+          <div key={`${handNo}-${c}`} className={`hand-slot ${shake === c ? 'shake' : ''} ${hintCard === c ? 'hinted' : ''}`}
             style={{ left: (w - total) / 2 + i * step, width: cardW, transform: `translateY(${drop - (sel ? 20 : isLegal ? 8 : 0)}px) rotate(${rot}deg)`, ['--i' as string]: i }}>
             <PlayingCard card={c} size="lg" selected={sel} disabled={playing && !legal.has(c)} playable={isLegal} trumpHint={trumpHint}
               onClick={() => { if (tappable) onTap(c); }} style={{ width: cardW, height: cardW * 1.42 }} />
@@ -475,56 +506,72 @@ function ResultSheet({ v, name, ctl, now, onClose, onFinal }: { v: SeatView; nam
   const secs = ctl.nextHandAt ? Math.max(0, Math.ceil((ctl.nextHandAt - now) / 1000)) : null;
   const team = (s: number) => r.mode === 'normal' ? s === r.picker || s === r.partner : r.leasterWinners.includes(s);
   const mine = r.cents[v.seat];
-  const headline = r.mode === 'leaster'
-    ? `${r.leasterWinners.map(name).join(' and ')} ${r.leasterWinners.length === 1 && r.leasterWinners[0] !== v.seat ? 'wins' : 'win'} the Leaster`
-    : `${name(r.picker!)} ${r.pickerWon ? (r.picker === v.seat ? 'win' : 'wins') : (r.picker === v.seat ? 'lose' : 'loses')} with ${r.pickerTeamPoints}`;
+  const headline = r.mode === 'doubler' ? 'Everyone passed'
+    : r.mode === 'leaster'
+      ? `${r.leasterWinners.map(name).join(' and ')} ${r.leasterWinners.length === 1 && r.leasterWinners[0] !== v.seat ? 'wins' : 'win'} the Leaster`
+      : `${name(r.picker!)} ${r.pickerWon ? (r.picker === v.seat ? 'win' : 'wins') : (r.picker === v.seat ? 'lose' : 'loses')} with ${r.pickerTeamPoints}`;
   const order = [...Array(SEATS).keys()].sort((a, b) => r.score[b] - r.score[a]);
+  const iAmReady = ctl.readySeats.includes(v.seat);
+  const waitingOn = ctl.mode === 'online'
+    ? ctl.players.filter((p) => !p.bot && !p.away && !ctl.readySeats.includes(p.seat) && p.seat !== v.seat).map((p) => p.name)
+    : [];
   return (
     <Sheet title="Hand over" onClose={onClose}>
       <div className={`result-hero ${mine > 0 ? 'up' : mine < 0 ? 'down' : ''}`}>
-        <div className="result-amount">{v.rules.centsPerPoint > 0 ? money(mine) : signed(r.score[v.seat])}</div>
+        <div className="result-amount">{r.mode === 'doubler' ? `×${r.multiplier * 2}` : v.rules.centsPerPoint > 0 ? money(mine) : signed(r.score[v.seat])}</div>
         <div className="result-headline">{headline}</div>
         <div className="result-tags">
+          {r.mode === 'doubler' && <span className="chip warn">Next hand counts ×{r.multiplier * 2}</span>}
           {r.schneider && <span className="chip">Schneider ×2</span>}
           {r.schwarz && <span className="chip">{r.pickerWon ? 'Every trick' : 'No tricks'} ×3</span>}
-          {r.multiplier > 1 && <span className="chip warn">Cracked ×{r.multiplier}</span>}
+          {r.mode !== 'doubler' && r.multiplier > 1 && <span className="chip warn">Stakes ×{r.multiplier}</span>}
           {r.mode === 'normal' && <span className="chip">{r.partner !== null ? `Partner: ${name(r.partner)}` : 'Went alone'}</span>}
         </div>
       </div>
-      <div className="actions">
+      <div className="actions col">
         {v.matchOver
           ? <button className="btn primary wide" onClick={onFinal}>See the final standings</button>
-          : <button className="btn primary wide" onClick={ctl.nextHand}>Deal the next hand{secs !== null ? ` (${secs}s)` : ''}</button>}
+          : iAmReady
+            ? <button className="btn wide" disabled>{waitingOn.length ? `Waiting for ${listNames(waitingOn)}` : 'Dealing…'}</button>
+            : <button className="btn primary wide" onClick={ctl.nextHand}>Deal the next hand</button>}
+        {!v.matchOver && ctl.mode === 'online' && secs !== null && (
+          <span className="dim">{iAmReady ? `The next hand deals in ${secs}s even if someone’s still looking` : `Deals in ${secs}s, or once everyone taps Deal`}</span>
+        )}
       </div>
-      <div className="seg result-tabs" role="tablist">
-        <button role="tab" aria-selected={tab === 'scores'} className={tab === 'scores' ? 'on' : ''} onClick={() => setTab('scores')}>Scores</button>
-        <button role="tab" aria-selected={tab === 'count'} className={tab === 'count' ? 'on' : ''} onClick={() => setTab('count')}>The count</button>
-      </div>
-      {tab === 'scores' ? (
-      <table className="result-table">
-        <thead><tr><th>Player</th><th>Points</th><th>Tricks</th><th>Score</th>{v.rules.centsPerPoint > 0 && <th>Money</th>}</tr></thead>
-        <tbody>
-          {order.map((s) => (
-            <tr key={s} className={`${s === v.seat ? 'me' : ''} ${team(s) ? 'team' : ''}`}>
-              <td>{name(s)}{s === r.picker ? ' ♛' : s === r.partner ? ' ✦' : ''}</td>
-              <td>{r.points[s]}</td>
-              <td>{r.tricks[s]}</td>
-              <td className={r.score[s] > 0 ? 'pos' : r.score[s] < 0 ? 'neg' : ''}>{signed(r.score[s])}</td>
-              {v.rules.centsPerPoint > 0 && <td className={r.cents[s] > 0 ? 'pos' : r.cents[s] < 0 ? 'neg' : ''}>{money(r.cents[s])}</td>}
-            </tr>
-          ))}
-        </tbody>
-      </table>
-      ) : <TheCount v={v} name={name} />}
+      {r.mode !== 'doubler' && (
+        <>
+          <div className="seg result-tabs" role="tablist">
+            <button role="tab" aria-selected={tab === 'scores'} className={tab === 'scores' ? 'on' : ''} onClick={() => setTab('scores')}>Scores</button>
+            <button role="tab" aria-selected={tab === 'count'} className={tab === 'count' ? 'on' : ''} onClick={() => setTab('count')}>The count</button>
+          </div>
+          {tab === 'scores' ? (
+            <table className="result-table">
+              <thead><tr><th>Player</th><th>Points</th><th>Tricks</th><th>Score</th>{v.rules.centsPerPoint > 0 && <th>Money</th>}</tr></thead>
+              <tbody>
+                {order.map((s) => (
+                  <tr key={s} className={`${s === v.seat ? 'me' : ''} ${team(s) ? 'team' : ''}`}>
+                    <td>{name(s)}{s === r.picker ? ' ♛' : s === r.partner ? ' ✦' : ''}</td>
+                    <td>{r.points[s]}</td>
+                    <td>{r.tricks[s]}</td>
+                    <td className={r.score[s] > 0 ? 'pos' : r.score[s] < 0 ? 'neg' : ''}>{signed(r.score[s])}</td>
+                    {v.rules.centsPerPoint > 0 && <td className={r.cents[s] > 0 ? 'pos' : r.cents[s] < 0 ? 'neg' : ''}>{money(r.cents[s])}</td>}
+                  </tr>
+                ))}
+              </tbody>
+            </table>
+          ) : <TheCount r={r} name={name} blindTo={v.lastTrick?.winner ?? null} />}
+        </>
+      )}
     </Sheet>
   );
 }
 
+const listNames = (n: string[]) => (n.length <= 2 ? n.join(' and ') : `${n.slice(0, -1).join(', ')} and ${n[n.length - 1]}`);
+
 /** Each player's pile, grouped by side, with point subtotals, like turning the piles over to count. */
-function TheCount({ v, name }: { v: SeatView; name: (s: number) => string }) {
-  const r = v.result!;
-  const taken = v.takenCards;
-  if (!taken) return null;
+function TheCount({ r, name, blindTo }: { r: HandResult; name: (s: number) => string; blindTo?: number | null }) {
+  const taken = r.cards?.taken;
+  if (!taken) return <p className="dim">The cards for this hand weren’t saved.</p>;
   const pile = (label: React.ReactNode, cards: Card[], key: string) => {
     const sorted = [...cards].sort((a, b) => cardPoints(b) - cardPoints(a) || (isTrump(b) ? 1 : 0) - (isTrump(a) ? 1 : 0));
     const pts = cards.reduce((x, c) => x + cardPoints(c), 0);
@@ -539,12 +586,11 @@ function TheCount({ v, name }: { v: SeatView; name: (s: number) => string }) {
     );
   };
   if (r.mode === 'leaster') {
-    const last = v.lastTrick?.winner ?? null;
     return (
       <div className="count">
         <div className="side">
           {[...Array(SEATS).keys()].map((s) => pile(<>{name(s)}{r.leasterWinners.includes(s) ? <span className="chip">won</span> : null}</>, taken[s], `p${s}`))}
-          {v.blindCards && v.blindCards.length > 0 && pile(<>Blind{last !== null ? `, to ${name(last)}` : ''}</>, v.blindCards, 'blind')}
+          {r.cards.blind.length > 0 && pile(<>Blind{blindTo != null ? `, to ${name(blindTo)}` : ', to the last trick'}</>, r.cards.blind, 'blind')}
         </div>
       </div>
     );
@@ -557,7 +603,7 @@ function TheCount({ v, name }: { v: SeatView; name: (s: number) => string }) {
       <div className="side picker-side">
         <div className="side-head"><span>Picker’s side</span><b>{r.pickerTeamPoints}</b></div>
         {team.map((s) => pile(<>{name(s)} {s === r.picker ? '♛' : '✦'}</>, taken[s], `p${s}`))}
-        {v.bury && v.bury.length > 0 && pile('Buried', v.bury, 'bury')}
+        {r.cards.bury.length > 0 && pile('Buried', r.cards.bury, 'bury')}
       </div>
       <div className="side">
         <div className="side-head"><span>Defenders</span><b>{defPts}</b></div>
@@ -567,10 +613,26 @@ function TheCount({ v, name }: { v: SeatView; name: (s: number) => string }) {
   );
 }
 
-function FinalSheet({ v, name, onExit, onClose }: { v: SeatView; name: (s: number) => string; onExit: () => void; onClose: () => void }) {
+/** Fewest payments that square everyone up: biggest debtor pays biggest winner, repeat. */
+export function settleUp(cents: number[]): { from: number; to: number; amount: number }[] {
+  const bal = cents.map((c, i) => ({ i, c }));
+  const out: { from: number; to: number; amount: number }[] = [];
+  for (let guard = 0; guard < 20; guard++) {
+    const debtor = bal.filter((b) => b.c < 0).sort((a, b) => a.c - b.c)[0];
+    const winner = bal.filter((b) => b.c > 0).sort((a, b) => b.c - a.c)[0];
+    if (!debtor || !winner) break;
+    const amt = Math.min(-debtor.c, winner.c);
+    out.push({ from: debtor.i, to: winner.i, amount: amt });
+    debtor.c += amt; winner.c -= amt;
+  }
+  return out;
+}
+
+function FinalSheet({ v, name, ctl, onExit, onClose }: { v: SeatView; name: (s: number) => string; ctl: TableController; onExit: () => void; onClose: () => void }) {
   const order = [...Array(SEATS).keys()].sort((a, b) => v.totals[b] - v.totals[a] || v.centsTotals[b] - v.centsTotals[a]);
   const top = order[0];
   const money = v.rules.centsPerPoint > 0;
+  const payments = money ? settleUp(v.centsTotals) : [];
   return (
     <Sheet title="Match over" onClose={onClose}>
       <div className="result-hero up">
@@ -590,40 +652,106 @@ function FinalSheet({ v, name, onExit, onClose }: { v: SeatView; name: (s: numbe
           ))}
         </tbody>
       </table>
-      <div className="actions">
-        <button className="btn primary wide" onClick={onExit}>Leave the table</button>
+      {payments.length > 0 && (
+        <div className="settle">
+          <h3>Settle up</h3>
+          {payments.map((p, i) => (
+            <div key={i} className={`settle-row ${p.from === v.seat || p.to === v.seat ? 'me' : ''}`}>
+              <span><b>{name(p.from)}</b> {p.from === v.seat ? 'pay' : 'pays'} <b>{name(p.to)}</b></span>
+              <b>${(p.amount / 100).toFixed(2)}</b>
+            </div>
+          ))}
+        </div>
+      )}
+      <div className="actions col">
+        {ctl.isHost && ctl.rematch
+          ? <button className="btn primary wide" onClick={ctl.rematch}>Rematch with the same players</button>
+          : ctl.mode === 'online' && <p className="dim center">The host can start a rematch with the same players.</p>}
+        <button className="btn wide" onClick={onExit}>Leave the table</button>
       </div>
     </Sheet>
   );
 }
 
-function ScoresSheet({ v, players, me, onClose, isHost, onLastRound }: {
-  v: SeatView; players: PlayerInfo[]; me: number; onClose: () => void; isHost: boolean; onLastRound?: (on: boolean) => void;
+function ScoresSheet({ v, ctl, name, onClose, onOpenHand }: {
+  v: SeatView; ctl: TableController; name: (s: number) => string; onClose: () => void; onOpenHand: (i: number) => void;
 }) {
+  const [tab, setTab] = useState<'totals' | 'hands'>('totals');
   const order = [...Array(SEATS).keys()].sort((a, b) => v.totals[b] - v.totals[a]);
+  const money = v.rules.centsPerPoint > 0;
+  const isHost = ctl.isHost;
   return (
     <Sheet title="Scoreboard" onClose={onClose}>
-      <p className="dim">{v.history.length} {v.history.length === 1 ? 'hand' : 'hands'} played{v.rules.centsPerPoint > 0 ? `, ${v.rules.centsPerPoint}¢ a point` : ''}</p>
-      <table className="result-table">
-        <thead><tr><th>Player</th><th>Points</th>{v.rules.centsPerPoint > 0 && <th>Money</th>}</tr></thead>
-        <tbody>
-          {order.map((s) => (
-            <tr key={s} className={s === me ? 'me' : ''}>
-              <td>{s === me ? 'You' : players[s]?.name}</td>
-              <td className={v.totals[s] > 0 ? 'pos' : v.totals[s] < 0 ? 'neg' : ''}>{signed(v.totals[s])}</td>
-              {v.rules.centsPerPoint > 0 && <td className={v.centsTotals[s] > 0 ? 'pos' : v.centsTotals[s] < 0 ? 'neg' : ''}>{money(v.centsTotals[s])}</td>}
-            </tr>
+      <p className="dim">{v.history.length} {v.history.length === 1 ? 'hand' : 'hands'} played{money ? `, ${v.rules.centsPerPoint}¢ a point` : ''}</p>
+      <div className="seg" role="tablist">
+        <button role="tab" aria-selected={tab === 'totals'} className={tab === 'totals' ? 'on' : ''} onClick={() => setTab('totals')}>Totals</button>
+        <button role="tab" aria-selected={tab === 'hands'} className={tab === 'hands' ? 'on' : ''} onClick={() => setTab('hands')}>Each hand</button>
+      </div>
+      {tab === 'totals' ? (
+        <table className="result-table">
+          <thead><tr><th>Player</th><th>Points</th>{money && <th>Money</th>}</tr></thead>
+          <tbody>
+            {order.map((s) => (
+              <tr key={s} className={s === v.seat ? 'me' : ''}>
+                <td>{name(s)}</td>
+                <td className={v.totals[s] > 0 ? 'pos' : v.totals[s] < 0 ? 'neg' : ''}>{signed(v.totals[s])}</td>
+                {money && <td className={v.centsTotals[s] > 0 ? 'pos' : v.centsTotals[s] < 0 ? 'neg' : ''}>{moneyFmt(v.centsTotals[s])}</td>}
+              </tr>
+            ))}
+          </tbody>
+        </table>
+      ) : v.history.length === 0 ? <p className="dim">No hands finished yet.</p> : (
+        <div className="hand-list">
+          {[...v.history].map((r, i) => ({ r, i })).reverse().map(({ r, i }) => (
+            <button key={i} className="hand-row" onClick={() => onOpenHand(i)}>
+              <span className="hand-no">{i + 1}</span>
+              <span className="hand-what">
+                {r.mode === 'doubler' ? 'Everyone passed (doubler)'
+                  : r.mode === 'leaster' ? `Leaster: ${r.leasterWinners.map(name).join(', ')}`
+                  : <>{name(r.picker!)} ♛{r.partner !== null ? <> with {name(r.partner)} ✦</> : ' alone'}: {r.pickerWon ? 'won' : 'lost'} {r.pickerTeamPoints}{r.schneider ? ', schneider' : ''}{r.schwarz ? (r.pickerWon ? ', every trick' : ', no tricks') : ''}</>}
+              </span>
+              <span className={r.score[v.seat] > 0 ? 'pos' : r.score[v.seat] < 0 ? 'neg' : 'dim'}>{money ? moneyFmt(r.cents[v.seat]) : signed(r.score[v.seat])}</span>
+            </button>
           ))}
-        </tbody>
-      </table>
-      {!v.matchOver && onLastRound && (isHost ? (
+        </div>
+      )}
+      {!v.matchOver && ctl.lastRound && (isHost ? (
         v.endAfterHand
-          ? <button className="btn wide" onClick={() => onLastRound(false)}>Cancel the last round</button>
+          ? <button className="btn wide" onClick={() => ctl.lastRound!(false)}>Cancel the last round</button>
           : <>
-              <button className="btn primary wide" onClick={() => onLastRound(true)}>Call the last round</button>
+              <button className="btn primary wide" onClick={() => ctl.lastRound!(true)}>Call the last round</button>
               <p className="dim center">Play continues until everyone has dealt the same number of times{v.handNo % SEATS === 0 ? '. This is the last hand.' : `: ${Math.ceil(v.handNo / SEATS) * SEATS - v.handNo + 1} more hands, counting this one.`}</p>
             </>
       ) : <p className="dim center">{v.endAfterHand ? 'The host has called the last round.' : 'The host can call the last round from here.'}</p>)}
+      {isHost && ctl.mode === 'online' && <HostControls ctl={ctl} />}
+    </Sheet>
+  );
+}
+
+function HostControls({ ctl }: { ctl: TableController }) {
+  const people = ctl.players.filter((p) => !p.bot && p.seat !== ctl.mySeat);
+  return (
+    <div className="host-controls">
+      <h3>Host</h3>
+      <label className="setting toggle">
+        <span>Lock the table to new players</span>
+        <input type="checkbox" checked={ctl.locked} onChange={(e) => ctl.lock?.(e.target.checked)} />
+      </label>
+      {people.length > 0 && people.map((p) => (
+        <div key={p.seat} className="host-row">
+          <span>{p.name}{p.away ? <span className="dim"> (away)</span> : null}</span>
+          <button className="btn small" onClick={() => { if (confirm(`Remove ${p.name}? A computer player takes their seat.`)) ctl.kick?.(p.seat); }}>Remove</button>
+        </div>
+      ))}
+    </div>
+  );
+}
+
+function HandReview({ r, index, name, onClose }: { r: HandResult; index: number; name: (s: number) => string; onClose: () => void }) {
+  return (
+    <Sheet title={`Hand ${index + 1}`} onClose={onClose}>
+      <p className="result-summary">{r.summary}.</p>
+      {r.mode === 'doubler' ? <p className="dim">Everyone passed, so the cards were thrown in.</p> : <TheCount r={r} name={name} />}
     </Sheet>
   );
 }

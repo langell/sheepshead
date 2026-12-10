@@ -40,6 +40,8 @@ export interface GameState {
   endAfterHand?: number | null;
   /** The last round has been played; no more hands are dealt. */
   over?: boolean;
+  /** Doublers: multiplier the next hand is dealt with. */
+  carry?: number;
 }
 
 export function newGame(rules: RuleSet, seats: Seat[], rnd: Random, firstDealer = 0): GameState {
@@ -58,6 +60,7 @@ export function act(g: GameState, seat: number, a: Action): GameState {
     next.totals = g.totals.map((t, i) => t + hand.result!.score[i]);
     next.centsTotals = g.centsTotals.map((t, i) => t + hand.result!.cents[i]);
     next.history = [...g.history, hand.result];
+    next.carry = hand.result.mode === 'doubler' ? hand.multiplier * 2 : 1;
     if (g.endAfterHand && g.handNo >= g.endAfterHand) next.over = true;
   }
   return next;
@@ -85,7 +88,7 @@ export const handsLeft = (g: GameState) => (g.endAfterHand ? Math.max(0, g.endAf
 export function nextHand(g: GameState, rnd: Random): GameState {
   if (g.hand.phase !== 'done') throw new Error('Hand still in progress');
   if (g.over) throw new Error('The match is over');
-  return { ...g, handNo: g.handNo + 1, hand: dealHand(shuffle(fullDeck(), rnd), nextSeat(g.hand.dealer), g.rules) };
+  return { ...g, handNo: g.handNo + 1, hand: dealHand(shuffle(fullDeck(), rnd), nextSeat(g.hand.dealer), g.rules, g.carry ?? 1) };
 }
 
 // ---------------------------------------------------------------- views

@@ -12,6 +12,7 @@
     "@fontsource-variable/fraunces": "^5.3.1",
     "@fontsource/yellowtail": "^5.3.1",
     "@neondatabase/serverless": "^1.2.2",
+    "@vercel/analytics": "^2.0.1",
     "nanoid": "^6.0.2",
     "next": "^15.5.29",
     "react": "^19.3.1",

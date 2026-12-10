@@ -3,7 +3,9 @@
 Phone-first, five-handed Sheepshead. Invite friends with a 4-letter room code; computer players fill empty seats and cover for anyone who drops.
 
 - **Variants:** Jack of Diamonds (with call-up) and Call an Ace (ten call, unknown/under call, go alone)
-- **No-pick:** Leaster · **Stakes:** cracking and re-cracking · **Tally:** points and cents
+- **When all pass:** Leaster or doublers · **Stakes:** cracking, re-cracking, optional double-on-the-bump · **Tally:** points or cents
+- **Tables:** room codes, turn clock, host can lock / remove players / call the last round / rematch, hand history with the count, settle-up
+- **Practice:** easy or normal computer players, Suggest a play, first-game intro
 - **Table:** chat, quick emotes, sounds, animations, turn alerts; themes live in `src/client/themes.ts`
 
 ## Run locally
@@ -17,6 +19,11 @@ npm test           # rules engine, 6,000 simulated bot hands, room server
 1. Create a Neon project and copy its pooled connection string.
 2. Import this repo in Vercel and set `DATABASE_URL` (Production + Preview). The Neon integration on Vercel can set it for you.
 3. Deploy. The `rooms` table is created on first request (`db/schema.sql` for reference).
+
+### Optional services
+- **Cleanup:** `vercel.json` runs `/api/cron/cleanup` nightly to delete tables idle for 7 days. Set `CRON_SECRET` in Vercel to lock the endpoint to Vercel's scheduler.
+- **Analytics:** `@vercel/analytics` is included; turn on Web Analytics for the project in the Vercel dashboard.
+- **Errors:** browser errors are posted to `/api/log` and appear in Vercel's Logs tab, tagged `[client-error]`.
 
 ### Turn alerts (push notifications)
 Generate a VAPID key pair once (`npx web-push generate-vapid-keys`) and set in Vercel:

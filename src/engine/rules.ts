@@ -18,9 +18,13 @@ export interface RuleSet {
   cracking: boolean;
   /** Optional house rule: a losing picker pays double ("double on the bump"). Off by default. */
   doubleOnBump: boolean;
+  /** When everyone passes: play a Leaster, or throw in and play the next hand for double ("doublers"). */
+  noPick?: 'leaster' | 'doublers';
+  /** Online tables: seconds a present player has before the computer plays for them (0 = no clock). */
+  turnSeconds?: number;
 }
 
-export const DEFAULT_RULES: RuleSet = { variant: 'jack', centsPerPoint: 10, cracking: true, doubleOnBump: false };
+export const DEFAULT_RULES: RuleSet = { variant: 'jack', centsPerPoint: 10, cracking: true, doubleOnBump: false, noPick: 'leaster', turnSeconds: 45 };
 
 export type Call =
   | { kind: 'alone' }
@@ -35,7 +39,8 @@ export interface Trick { leader: number; plays: Play[]; winner: number | null; l
 export type Phase = 'picking' | 'calling' | 'burying' | 'cracking' | 'playing' | 'done';
 
 export interface HandResult {
-  mode: 'normal' | 'leaster';
+  /** 'doubler': everyone passed under doublers; nobody scores and the next hand counts double. */
+  mode: 'normal' | 'leaster' | 'doubler';
   picker: number | null;
   partner: number | null;
   call: Call | null;
@@ -55,6 +60,8 @@ export interface HandResult {
   /** Net cents per seat. */
   cents: number[];
   summary: string;
+  /** Every card, for counting (and reviewing past hands). */
+  cards: { taken: Card[][]; bury: Card[]; blind: Card[] };
 }
 
 export interface HandState {
@@ -102,7 +109,7 @@ export class RuleError extends Error {}
 
 export const nextSeat = (s: number) => (s + 1) % SEATS;
 
-export function dealHand(deck: Card[], dealer: number, rules: RuleSet): HandState {
+export function dealHand(deck: Card[], dealer: number, rules: RuleSet, multiplier = 1): HandState {
   if (deck.length !== 32) throw new RuleError('Deck must have 32 cards');
   const hands: Card[][] = Array.from({ length: SEATS }, () => []);
   // Deal in rounds of 3, starting left of dealer; blind takes 2 after the first round (traditional 3-2-3).
@@ -115,7 +122,7 @@ export function dealHand(deck: Card[], dealer: number, rules: RuleSet): HandStat
     rules, dealer, mode: 'normal', phase: 'picking', turn: nextSeat(dealer),
     hands, blind, bury: [], picker: null, passed: [], call: null, partner: null, partnerRevealed: false,
     underCard: null, underPlayed: false, calledSuitLed: false, crackedBy: null, recracked: false, crackQueue: [],
-    multiplier: 1, tricks: [], current: null, taken: Array.from({ length: SEATS }, () => []), result: null,
+    multiplier, tricks: [], current: null, taken: Array.from({ length: SEATS }, () => []), result: null,
   };
 }
 
@@ -282,6 +289,13 @@ function doPicking(s: HandState, seat: number, a: Action) {
   if (a.type !== 'pass') throw new RuleError('Pick or pass');
   s.passed.push(seat);
   if (seat === s.dealer) {
+    if (s.rules.noPick === 'doublers') {
+      // Everyone passed: throw the hand in; the next hand counts double.
+      s.phase = 'done';
+      s.turn = null;
+      s.result = scoreDoubler(s);
+      return;
+    }
     // Everyone passed: Leaster. Blind sits out and goes to the winner of the last trick.
     s.mode = 'leaster';
     startPlay(s);
@@ -422,7 +436,19 @@ export function scoreNormal(s: HandState): HandResult {
   return {
     mode: 'normal', picker, partner, call: s.call, points, tricks, pickerTeamPoints: ptp, pickerWon,
     schneider, schwarz, multiplier: s.multiplier, leasterWinners: [], score,
-    cents: score.map((x) => x * s.rules.centsPerPoint), summary,
+    cents: score.map((x) => x * s.rules.centsPerPoint), summary, cards: cardsOf(s),
+  };
+}
+
+const cardsOf = (s: HandState) => ({ taken: s.taken.map((t) => t.slice()), bury: s.bury.slice(), blind: s.blind.slice() });
+
+function scoreDoubler(s: HandState): HandResult {
+  const zero = Array(SEATS).fill(0);
+  return {
+    mode: 'doubler', picker: null, partner: null, call: null, points: zero.slice(), tricks: zero.slice(), pickerTeamPoints: null,
+    pickerWon: null, schneider: false, schwarz: false, multiplier: s.multiplier, leasterWinners: [], score: zero.slice(),
+    cents: zero.slice(), summary: `Everyone passed. The next hand counts ×${s.multiplier * 2}`,
+    cards: { taken: s.hands.map(() => []), bury: [], blind: s.blind.slice() },
   };
 }
 
@@ -445,7 +471,7 @@ export function scoreLeaster(s: HandState): HandResult {
     mode: 'leaster', picker: null, partner: null, call: null, points, tricks, pickerTeamPoints: null, pickerWon: null,
     schneider: false, schwarz: false, multiplier: 1, leasterWinners: winners, score,
     cents: score.map((x) => x * s.rules.centsPerPoint),
-    summary: `Leaster won with ${low} point${low === 1 ? '' : 's'}`,
+    summary: `Leaster won with ${low} point${low === 1 ? '' : 's'}`, cards: cardsOf(s),
   };
 }
 

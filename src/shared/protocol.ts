@@ -36,8 +36,16 @@ export interface RoomSnapshot {
   players: PlayerInfo[];
   chat: ChatMessage[];
   view: SeatView | null;
-  /** When the next hand auto-deals (ms epoch), once a hand is over. */
+  /** When the next hand deals anyway (ms epoch), if not everyone has tapped Deal by then. */
   nextHandAt: number | null;
+  /** Seats that have tapped Deal the next hand. */
+  readySeats: number[];
+  /** When the current player's turn clock runs out (ms epoch), if there is a clock. */
+  turnDeadline: number | null;
+  /** The host has locked the table to new players. */
+  locked: boolean;
+  /** Server clock, so countdowns are right even if the phone's clock is off. */
+  serverNow: number;
 }
 
 export type ClientCommand =
@@ -48,6 +56,12 @@ export type ClientCommand =
   | { kind: 'leave' }
   /** Host only: call (true) or cancel (false) the last round. */
   | { kind: 'lastRound'; on: boolean }
+  /** Host only: remove a player (a computer takes the seat). */
+  | { kind: 'kick'; seat: number }
+  /** Host only: lock (true) or unlock the table to new players. */
+  | { kind: 'lock'; on: boolean }
+  /** Host only, after the match ends: same players, fresh scores. */
+  | { kind: 'rematch' }
   /** Register (or clear, with null) this seat's Web Push subscription for turn alerts. */
   | { kind: 'push'; subscription: PushSubscriptionJSONLike | null };
 

@@ -29,9 +29,19 @@ export function Lobby({ ctl, onExit }: { ctl: TableController; onExit: () => voi
               <span>{p.bot ? 'Open seat, the computer plays' : p.name}</span>
               {p.host && <span className="chip">host</span>}
               {p.seat === ctl.mySeat && <span className="chip partner">you</span>}
+              {ctl.isHost && !p.bot && p.seat !== ctl.mySeat && (
+                <button className="btn small push-right" onClick={() => { if (confirm(`Remove ${p.name} from the table?`)) ctl.kick?.(p.seat); }}>Remove</button>
+              )}
             </li>
           ))}
         </ol>
+        {ctl.isHost && (
+          <label className="setting toggle">
+            <span>Lock the table to new players</span>
+            <input type="checkbox" checked={ctl.locked} onChange={(e) => ctl.lock?.(e.target.checked)} />
+          </label>
+        )}
+        {!ctl.isHost && ctl.locked && <p className="dim">The host has locked this table.</p>}
         {ctl.rules && <RulesSummary rules={ctl.rules} />}
         {ctl.isHost
           ? <button className="btn primary big" onClick={ctl.start}>{humans < 5 ? `Deal with ${5 - humans} computer player${5 - humans === 1 ? '' : 's'}` : 'Deal'}</button>

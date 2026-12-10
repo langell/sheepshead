@@ -34,6 +34,10 @@ export interface RoomState {
   turnSince?: number;
   /** People who joined mid-hand: they take over a bot seat when the next hand is dealt. */
   waiting?: WaitingPlayer[];
+  /** Host has locked the table to new players. */
+  locked?: boolean;
+  /** Seat whose turn ran out on the clock (so it's announced once). */
+  timedOutKey?: string;
 }
 
 export interface WaitingPlayer { seat: number; name: string; token: string; lastSeen: number; push?: PushSubscriptionJSONLike | null }
@@ -43,7 +47,9 @@ export const AWAY_AFTER_MS = 20_000;
 const NOTIFIED_GRACE_MS = 60_000;
 const BOT_MOVE_MS = 850;
 const AFTER_TRICK_MS = 1_700;
-const AUTO_NEXT_HAND_MS = 25_000;
+/** If not everyone taps Deal, the next hand deals anyway after this long. */
+const AUTO_NEXT_HAND_MS = 60_000;
+const TURN_CHOICES = [0, 30, 45, 60, 90];
 const CHAT_KEEP = 60;
 const BOT_NAMES = ['Ole', 'Lena', 'Sven', 'Inga', 'Gus', 'Elsie'];
 
@@ -62,6 +68,8 @@ function sanitizeRules(r: Partial<RuleSet> | undefined): RuleSet {
     centsPerPoint: Math.max(0, Math.min(500, Math.round(Number(r?.centsPerPoint ?? DEFAULT_RULES.centsPerPoint)))) || 0,
     cracking: r?.cracking ?? true,
     doubleOnBump: !!r?.doubleOnBump,
+    noPick: r?.noPick === 'doublers' ? 'doublers' : 'leaster',
+    turnSeconds: TURN_CHOICES.includes(Number(r?.turnSeconds)) ? Number(r?.turnSeconds) : 45,
   };
 }
 
@@ -96,7 +104,7 @@ export async function roomInfo(codeIn: string) {
     : s.players.filter((p, i) => p?.bot && !waitingSeats.has(i)).length;
   return {
     code, status: s.status, rules: s.rules, host: host?.name ?? null, players: humans,
-    openSeats: open, handInProgress: !!s.game && s.game.hand.phase !== 'done', over: !!s.game?.over,
+    openSeats: open, handInProgress: !!s.game && s.game.hand.phase !== 'done', over: !!s.game?.over, locked: !!s.locked,
   };
 }
 
@@ -112,6 +120,7 @@ export async function joinRoom(codeIn: string, name: string, existing?: string, 
     }
     // A stale saved seat must never quietly create a new one: the player has to say who they are.
     if (rejoinOnly) throw new RoomError('Your seat at this table is gone', 404);
+    if (s.locked) throw new RoomError('The host has locked this table', 423);
     if (!String(name ?? '').trim()) throw new RoomError('Enter your name to take a seat', 400);
     if (s.game?.over) throw new RoomError('This match is over', 409);
     const t = token();
@@ -187,6 +196,38 @@ export async function command(code: string, tok: string, cmd: ClientCommand, vis
         pushChat(s, seat, cmd.on ? 'Last round called' : 'Last round cancelled', now, true);
         return;
       }
+      case 'kick': {
+        if (s.hostToken !== tok) throw new RoomError('Only the host can remove players', 403);
+        const target = Number(cmd.seat);
+        if (!(target >= 0 && target < SEATS) || target === seat) return;
+        const w = (s.waiting ?? []).find((x) => x.seat === target);
+        if (w) { s.waiting = (s.waiting ?? []).filter((x) => x !== w); pushChat(s, target, `${w.name} was removed`, now, true, w.name); }
+        const p = s.players[target];
+        if (p && !p.bot) {
+          pushChat(s, target, `${p.name} was removed`, now, true);
+          if (s.status === 'lobby') s.players[target] = null;
+          else {
+            s.players[target] = { name: BOT_NAMES[target], token: '', bot: true, lastSeen: 0 };
+            s.game = { ...s.game!, seats: s.game!.seats.map((x, i) => (i === target ? { name: BOT_NAMES[target], bot: true } : x)) };
+          }
+        }
+        return;
+      }
+      case 'lock': {
+        if (s.hostToken !== tok) throw new RoomError('Only the host can lock the table', 403);
+        s.locked = !!cmd.on;
+        pushChat(s, seat, cmd.on ? 'Table locked' : 'Table unlocked', now, true);
+        return;
+      }
+      case 'rematch': {
+        if (s.hostToken !== tok) throw new RoomError('Only the host can start a rematch', 403);
+        if (!s.game?.over) return;
+        for (const w of [...(s.waiting ?? [])]) seatPlayer(s, w, now);
+        s.game = newGame(s.rules, s.players.map((p) => ({ name: p!.name, bot: p!.bot })), rnd, Math.floor(rnd() * SEATS));
+        s.handDoneAt = null; s.nextReady = []; s.nextAutoAt = now + BOT_MOVE_MS; s.turnSince = now;
+        pushChat(s, seat, 'Rematch! Fresh scores.', now, true);
+        return;
+      }
       case 'nextHand': {
         if (!s.game || s.game.hand.phase !== 'done') return;
         if (!s.nextReady.includes(seat)) s.nextReady.push(seat);
@@ -252,6 +293,8 @@ function pushChat(s: RoomState, seat: number, text: string, now: number, emote: 
   if (s.chat.length > CHAT_KEEP) s.chat = s.chat.slice(-CHAT_KEEP);
 }
 
+const turnLimitMs = (s: RoomState) => (s.rules.turnSeconds ?? 45) * 1000;
+
 const isAway = (p: PlayerSlot | null, now: number) => !!p && !p.bot && now - p.lastSeen > AWAY_AFTER_MS;
 
 function afterMove(s: RoomState, now: number) {
@@ -284,8 +327,12 @@ function tick(s: RoomState, now: number): boolean {
   const seat = h.turn!;
   const p = s.players[seat];
   const grace = p?.push ? NOTIFIED_GRACE_MS : 0;
-  const coverAway = isAway(p, now) && now - (s.turnSince ?? 0) >= grace;
-  if (!(p?.bot || coverAway) || now < s.nextAutoAt) return false;
+  const elapsed = now - (s.turnSince ?? 0);
+  const coverAway = isAway(p, now) && elapsed >= grace;
+  const limit = turnLimitMs(s);
+  const outOfTime = !!p && !p.bot && limit > 0 && elapsed >= Math.max(limit, isAway(p, now) ? grace : 0);
+  if (!(p?.bot || coverAway || outOfTime) || now < s.nextAutoAt) return false;
+  if (outOfTime && !coverAway) pushChat(s, seat, `${p!.name} ran out of time, so the computer played for them`, now, true);
   s.game = act(s.game, seat, botAction(viewFor(s.game, seat)));
   afterMove(s, now);
   return true;
@@ -345,7 +392,25 @@ function snapshot(s: RoomState, version: number, seat: number, tok = ''): RoomSn
     waiting: !!waitingOf(s, tok),
     view: s.game ? (waitingOf(s, tok) ? watcherView(s.game, seat) : viewFor(s.game, seat)) : null,
     nextHandAt: s.handDoneAt !== null && !s.game?.over ? s.handDoneAt + AUTO_NEXT_HAND_MS : null,
+    readySeats: s.nextReady,
+    turnDeadline: turnDeadline(s),
+    locked: !!s.locked,
+    serverNow: now,
   };
+}
+
+function turnDeadline(s: RoomState): number | null {
+  const h = s.game?.hand;
+  if (s.status !== 'playing' || !h || h.phase === 'done' || h.turn === null) return null;
+  const p = s.players[h.turn];
+  const limit = turnLimitMs(s);
+  if (!p || p.bot || limit <= 0) return null;
+  return (s.turnSince ?? 0) + limit;
+}
+
+/** Delete tables nobody has touched for a while (run nightly). */
+export async function cleanupRooms(maxIdleMs = 7 * 24 * 3600 * 1000) {
+  return store().cleanup(maxIdleMs);
 }
 
 /** What a mid-hand joiner sees: the table, but none of the seat's private information. */
