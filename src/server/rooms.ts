@@ -3,7 +3,7 @@
 import {
   Action, GameState, RuleSet, DEFAULT_RULES, SEATS, act, botAction, callLastRound, cancelLastRound, newGame, nextHand, viewFor,
 } from '@/engine';
-import type { ChatMessage, ClientCommand, PlayerInfo, PushSubscriptionJSONLike, RoomSnapshot } from '@/shared/protocol';
+import { avatarById, type ChatMessage, type ClientCommand, type PlayerInfo, type PushSubscriptionJSONLike, type RoomSnapshot } from '@/shared/protocol';
 import { store } from './store';
 import { sendPushes, type PushJob } from './push';
 
@@ -14,6 +14,10 @@ export interface PlayerSlot {
   push?: PushSubscriptionJSONLike | null;
   /** Last turn we sent a push for, so each turn alerts once. */
   notifiedKey?: string;
+  /** Preset avatar id, or an uploaded photo (small JPEG data URL) with its hash. */
+  avatar?: string | null;
+  photo?: string | null;
+  photoHash?: string | null;
 }
 
 export interface RoomState {
@@ -38,9 +42,31 @@ export interface RoomState {
   locked?: boolean;
   /** Seat whose turn ran out on the clock (so it's announced once). */
   timedOutKey?: string;
+  /** Names of people who declined the invite (most recent last). */
+  declined?: string[];
 }
 
-export interface WaitingPlayer { seat: number; name: string; token: string; lastSeen: number; push?: PushSubscriptionJSONLike | null }
+export interface WaitingPlayer { seat: number; name: string; token: string; lastSeen: number; push?: PushSubscriptionJSONLike | null; avatar?: string | null; photo?: string | null; photoHash?: string | null }
+
+/** Max size of an uploaded avatar (base64 data URL). The phone shrinks photos to ~128px first. */
+const MAX_PHOTO = 40_000;
+
+function hashText(s: string) {
+  let h = 0x811c9dc5;
+  for (let i = 0; i < s.length; i++) { h ^= s.charCodeAt(i); h = Math.imul(h, 0x01000193); }
+  return (h >>> 0).toString(16);
+}
+
+/** Validate an avatar from the client: a known preset, a small JPEG/PNG/WebP photo, or nothing. */
+export function parseAvatar(a: unknown): { avatar: string | null; photo: string | null; photoHash: string | null } {
+  if (typeof a !== 'string' || !a) return { avatar: null, photo: null, photoHash: null };
+  if (avatarById(a)) return { avatar: a, photo: null, photoHash: null };
+  if (/^data:image\/(jpeg|png|webp);base64,[A-Za-z0-9+/=]+$/.test(a)) {
+    if (a.length > MAX_PHOTO) throw new RoomError('That picture is too large', 413);
+    return { avatar: null, photo: a, photoHash: hashText(a) };
+  }
+  return { avatar: null, photo: null, photoHash: null };
+}
 
 export const AWAY_AFTER_MS = 20_000;
 /** A player with turn alerts on gets this long to come back before a bot plays for them. */
@@ -75,19 +101,33 @@ function sanitizeRules(r: Partial<RuleSet> | undefined): RuleSet {
 
 // ---------------------------------------------------------------- public API
 
-export async function createRoom(name: string, rules?: Partial<RuleSet>) {
+export async function createRoom(name: string, rules?: Partial<RuleSet>, avatar?: unknown) {
   const now = Date.now();
   const t = token();
+  const av = parseAvatar(avatar);
   for (let attempt = 0; attempt < 8; attempt++) {
     const code = newCode();
     const state: RoomState = {
       code, createdAt: now, rules: sanitizeRules(rules), status: 'lobby', hostToken: t,
-      players: [{ name: cleanName(name), token: t, bot: false, lastSeen: now }, null, null, null, null],
+      players: [{ name: cleanName(name), token: t, bot: false, lastSeen: now, ...av }, null, null, null, null],
       game: null, chat: [], chatSeq: 0, nextAutoAt: 0, handDoneAt: null, nextReady: [],
     };
     if (await store().create(code, state)) return { code, token: t, seat: 0 };
   }
   throw new RoomError('Could not allocate a room code, try again', 503);
+}
+
+/** Someone opened the invite and said they can't make it: tell the table. */
+export async function declineInvite(codeIn: string, name: unknown) {
+  const nm = String(name ?? '').replace(/\s+/g, ' ').trim().slice(0, 16) || 'Someone';
+  await mutate(codeIn.toUpperCase(), (s, now) => {
+    s.declined = [...(s.declined ?? []).filter((n) => n !== nm), nm].slice(-10);
+    s.chat.push({ id: ++s.chatSeq, seat: -1, name: nm, text: 'can’t make it this time', at: now });
+    if (s.chat.length > CHAT_KEEP) s.chat = s.chat.slice(-CHAT_KEEP);
+  });
+  const row = await store().get(codeIn.toUpperCase());
+  const host = row?.state.players.find((p) => p && !p.bot && p.token === row.state.hostToken);
+  return { ok: true, host: host?.name ?? null };
 }
 
 /** Public, token-free summary for the invite screen. */
@@ -98,17 +138,18 @@ export async function roomInfo(codeIn: string) {
   const s = row.state;
   const host = s.players.find((p) => p && !p.bot && p.token === s.hostToken);
   const humans = s.players.filter((p) => p && !p.bot).map((p) => p!.name);
+  const people = s.players.map((p, i) => (p && !p.bot ? { seat: i, name: p.name, avatar: avatarKey(p) } : null)).filter(Boolean);
   const waitingSeats = new Set((s.waiting ?? []).map((w) => w.seat));
   const open = s.status === 'lobby'
     ? s.players.filter((p) => p === null).length
     : s.players.filter((p, i) => p?.bot && !waitingSeats.has(i)).length;
   return {
-    code, status: s.status, rules: s.rules, host: host?.name ?? null, players: humans,
+    code, status: s.status, rules: s.rules, host: host?.name ?? null, players: humans, people,
     openSeats: open, handInProgress: !!s.game && s.game.hand.phase !== 'done', over: !!s.game?.over, locked: !!s.locked,
   };
 }
 
-export async function joinRoom(codeIn: string, name: string, existing?: string, rejoinOnly = false) {
+export async function joinRoom(codeIn: string, name: string, existing?: string, rejoinOnly = false, avatar?: unknown) {
   const code = codeIn.toUpperCase();
   let result: { token: string; seat: number } | null = null;
   await mutate(code, (s, now) => {
@@ -125,10 +166,11 @@ export async function joinRoom(codeIn: string, name: string, existing?: string, 
     if (s.game?.over) throw new RoomError('This match is over', 409);
     const t = token();
     const nm = cleanName(name);
+    const av = parseAvatar(avatar);
     if (s.status === 'lobby') {
       const seat = s.players.findIndex((p) => p === null);
       if (seat < 0) throw new RoomError('This table is full', 409);
-      s.players[seat] = { name: nm, token: t, bot: false, lastSeen: now };
+      s.players[seat] = { name: nm, token: t, bot: false, lastSeen: now, ...av };
       pushChat(s, seat, `${nm} joined`, now, true);
       result = { token: t, seat };
       return;
@@ -138,9 +180,9 @@ export async function joinRoom(codeIn: string, name: string, existing?: string, 
     const seat = s.players.findIndex((p, i) => p?.bot && !taken.has(i));
     if (seat < 0) throw new RoomError('This table is full', 409);
     if (s.game!.hand.phase === 'done') {
-      seatPlayer(s, { seat, name: nm, token: t, lastSeen: now }, now);
+      seatPlayer(s, { seat, name: nm, token: t, lastSeen: now, ...av }, now);
     } else {
-      s.waiting = [...(s.waiting ?? []), { seat, name: nm, token: t, lastSeen: now }];
+      s.waiting = [...(s.waiting ?? []), { seat, name: nm, token: t, lastSeen: now, ...av }];
       pushChat(s, seat, `${nm} joined and takes ${s.players[seat]!.name}’s seat next hand`, now, true, nm);
     }
     result = { token: t, seat };
@@ -162,6 +204,7 @@ export async function command(code: string, tok: string, cmd: ClientCommand, vis
     if (w) {
       if (cmd.kind === 'chat') { const text = String(cmd.text ?? '').trim().slice(0, 200); if (text) pushChat(s, seat, text, now, !!cmd.emote, w.name); return; }
       if (cmd.kind === 'push') { w.push = validSub(cmd.subscription); return; }
+      if (cmd.kind === 'avatar') { Object.assign(w, parseAvatar(cmd.avatar)); return; }
       if (cmd.kind === 'leave') { s.waiting = (s.waiting ?? []).filter((x) => x !== w); pushChat(s, seat, `${w.name} left`, now, true, w.name); return; }
       if (cmd.kind === 'action') throw new RoomError('You’ll start playing when the next hand is dealt', 409);
       return;
@@ -233,6 +276,10 @@ export async function command(code: string, tok: string, cmd: ClientCommand, vis
         if (!s.nextReady.includes(seat)) s.nextReady.push(seat);
         return;
       }
+      case 'avatar': {
+        Object.assign(s.players[seat]!, parseAvatar(cmd.avatar));
+        return;
+      }
       case 'push': {
         s.players[seat]!.push = validSub(cmd.subscription);
         return;
@@ -282,7 +329,7 @@ function touch(s: RoomState, tok: string, now: number, visible = true) {
 
 /** A waiting player takes over their bot seat (between hands). */
 function seatPlayer(s: RoomState, w: WaitingPlayer, now: number) {
-  s.players[w.seat] = { name: w.name, token: w.token, bot: false, lastSeen: w.lastSeen, push: w.push ?? null };
+  s.players[w.seat] = { name: w.name, token: w.token, bot: false, lastSeen: w.lastSeen, push: w.push ?? null, avatar: w.avatar ?? null, photo: w.photo ?? null, photoHash: w.photoHash ?? null };
   if (s.game) s.game = { ...s.game, seats: s.game.seats.map((x, i) => (i === w.seat ? { name: w.name, bot: false } : x)) };
   s.waiting = (s.waiting ?? []).filter((x) => x.token !== w.token);
   pushChat(s, w.seat, `${w.name} sat down`, now, true);
@@ -386,6 +433,7 @@ function snapshot(s: RoomState, version: number, seat: number, tok = ''): RoomSn
   const players: PlayerInfo[] = s.players.map((p, i) => ({
     seat: i, name: p?.name ?? '', bot: !p || p.bot, away: isAway(p, now), host: !!p && p.token === s.hostToken,
     joining: (s.waiting ?? []).find((w) => w.seat === i)?.name,
+    avatar: avatarKey(p),
   }));
   return {
     code: s.code, version, status: s.status, rules: s.rules, mySeat: seat, players, chat: s.chat,
@@ -393,10 +441,25 @@ function snapshot(s: RoomState, version: number, seat: number, tok = ''): RoomSn
     view: s.game ? (waitingOf(s, tok) ? watcherView(s.game, seat) : viewFor(s.game, seat)) : null,
     nextHandAt: s.handDoneAt !== null && !s.game?.over ? s.handDoneAt + AUTO_NEXT_HAND_MS : null,
     readySeats: s.nextReady,
+    declined: s.declined ?? [],
     turnDeadline: turnDeadline(s),
     locked: !!s.locked,
     serverNow: now,
   };
+}
+
+const avatarKey = (p: { bot?: boolean; avatar?: string | null; photoHash?: string | null } | null | undefined) =>
+  !p || p.bot ? undefined : p.photoHash ? `photo:${p.photoHash}` : p.avatar ? `p:${p.avatar}` : undefined;
+
+/** The uploaded photo for a seat (the table code is the access key, like the invite link). */
+export async function seatPhoto(codeIn: string, seat: number) {
+  const row = await store().get(codeIn.toUpperCase());
+  if (!row) throw new RoomError('Room not found', 404);
+  const p = row.state.players[seat];
+  const photo = p && !p.bot ? p.photo : (row.state.waiting ?? []).find((w) => w.seat === seat)?.photo;
+  if (!photo) throw new RoomError('No picture', 404);
+  const [meta, b64] = photo.split(',');
+  return { type: meta.slice(5, meta.indexOf(';')), bytes: Buffer.from(b64, 'base64') };
 }
 
 function turnDeadline(s: RoomState): number | null {

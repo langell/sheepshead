@@ -7,5 +7,5 @@ type Ctx = { params: Promise<{ code: string }> };
 export async function POST(req: Request, { params }: Ctx) {
   const { code } = await params;
   const body = await req.json().catch(() => ({}));
-  return handle(() => joinRoom(code, body.name, body.token, !!body.rejoin));
+  return handle(() => joinRoom(code, body.name, body.token, !!body.rejoin, body.avatar));
 }

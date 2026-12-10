@@ -9,6 +9,8 @@ import { RulesSummary, SettingsSheet } from '@/components/Settings';
 import { PlayingCard } from '@/components/Card';
 import { Sheet } from '@/components/Table';
 import { InstallTip } from '@/components/InstallTip';
+import { AvatarButton, AvatarPicker } from '@/components/Avatar';
+import { getAvatar, saveAvatar } from '@/client/avatar';
 
 interface Prefs { variant: Variant; cents: number; cracking: boolean; noPick: 'leaster' | 'doublers'; bump: boolean; clock: number; level: BotLevel }
 const DEFAULT_PREFS: Prefs = { variant: 'jack', cents: 0, cracking: true, noPick: 'leaster', bump: false, clock: 45, level: 'normal' };
@@ -24,9 +26,12 @@ export default function Home() {
   const [err, setErr] = useState<string | null>(null);
   const [sheet, setSheet] = useState<null | 'start' | 'practice' | 'settings'>(null);
   const [tables, setTables] = useState<TableInfo[]>([]);
+  const [avatar, setAvatar] = useState('');
+  const [picking, setPicking] = useState(false);
 
   useEffect(() => {
     setName((n) => n || (localStorage.getItem('ss:name') ?? ''));
+    setAvatar(getAvatar());
     try { setPrefs({ ...DEFAULT_PREFS, ...JSON.parse(localStorage.getItem('ss:table-prefs') ?? '{}') }); } catch {}
     // Tables this phone is seated at: show the ones that are still going.
     for (const t of recentTables()) {
@@ -51,7 +56,7 @@ export default function Home() {
   const create = async () => {
     save(); setBusy(true); setErr(null);
     try {
-      const res = await fetch('/api/rooms', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name, rules }) });
+      const res = await fetch('/api/rooms', { method: 'POST', headers: { 'content-type': 'application/json' }, body: JSON.stringify({ name, rules, avatar }) });
       const d = await res.json();
       if (!res.ok) throw new Error(d.error);
       localStorage.setItem(tokenKey(d.code), d.token);
@@ -87,10 +92,13 @@ export default function Home() {
       <InstallTip />
 
       <div className="panel">
-        <label className="field">
-          <span>Your name</span>
-          <input value={name} onChange={(e) => setName(e.target.value)} maxLength={16} placeholder="Your name" autoComplete="nickname" />
-        </label>
+        <div className="name-row">
+          <AvatarButton value={avatar} name={name} onClick={() => setPicking(true)} />
+          <label className="field">
+            <span>Your name</span>
+            <input value={name} onChange={(e) => setName(e.target.value)} maxLength={16} placeholder="Your name" autoComplete="nickname" />
+          </label>
+        </div>
         <button className="btn primary big" disabled={needName || busy} onClick={() => setSheet('start')}>Start a table for friends</button>
         <form className="join" onSubmit={join}>
           <input value={code} onChange={(e) => setCode(e.target.value.toUpperCase().replace(/[^A-Z]/g, ''))} maxLength={4}
@@ -147,6 +155,7 @@ export default function Home() {
         </Sheet>
       )}
       {sheet === 'settings' && <SettingsSheet onClose={() => setSheet(null)} />}
+      {picking && <AvatarPicker value={avatar} name={name} onClose={() => setPicking(false)} onPick={(a) => { setAvatar(a); saveAvatar(a); }} />}
     </div>
   );
 }

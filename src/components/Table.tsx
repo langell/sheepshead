@@ -9,6 +9,8 @@ import { sfx, setSoundEnabled, unlockAudio } from '@/client/sound';
 import { CardName, PlayingCard } from './Card';
 import { SettingsSheet, useSettings } from './Settings';
 import { PushToggle } from './PushToggle';
+import { AvatarFace, AvatarPicker } from './Avatar';
+import { getAvatar, saveAvatar } from '@/client/avatar';
 
 const moneyFmt = (cents: number) => money(cents);
 export const money = (cents: number) => `${cents < 0 ? '−' : cents > 0 ? '+' : ''}$${(Math.abs(cents) / 100).toFixed(2)}`;
@@ -44,6 +46,7 @@ export function Table({ ctl, onExit }: { ctl: TableController; onExit: () => voi
   const [finalOpen, setFinalOpen] = useState(false);
   const [reviewHand, setReviewHand] = useState<number | null>(null);
   const [hintCard, setHintCard] = useState<Card | null>(null);
+  const [picking, setPicking] = useState(false);
   const [toasts, setToasts] = useState<Toast[]>([]);
   const [shake, setShake] = useState<Card | null>(null);
   const [swept, setSwept] = useState(-1);
@@ -185,7 +188,7 @@ export function Table({ ctl, onExit }: { ctl: TableController; onExit: () => voi
 
         {[1, 2, 3, 4].map((r) => {
           const seat = (me + r) % SEATS;
-          return <SeatPlate key={seat} pos={r} seat={seat} v={v} p={players[seat]} bubble={emoteBubble(seat)} clock={v.turn === seat ? clock : null} />;
+          return <SeatPlate key={seat} pos={r} seat={seat} v={v} p={players[seat]} bubble={emoteBubble(seat)} clock={v.turn === seat ? clock : null} code={ctl.code} />;
         })}
 
         <div className="trick-area" onClick={() => v.lastTrick && setSheet('lastTrick')}>
@@ -228,7 +231,7 @@ export function Table({ ctl, onExit }: { ctl: TableController; onExit: () => voi
 
       <section className="hand-zone">
         <div className="me-row">
-          <SeatPlate pos={0} seat={me} v={v} p={players[me]} bubble={emoteBubble(me)} />
+          <SeatPlate pos={0} seat={me} v={v} p={players[me]} bubble={emoteBubble(me)} code={ctl.code} />
           {watching
             ? <div className="status mine">You’ll take {players[me]?.name}’s seat when the next hand is dealt</div>
             : <StatusLine v={v} name={name} myTurn={myTurn} clock={clock} />}
@@ -285,7 +288,17 @@ export function Table({ ctl, onExit }: { ctl: TableController; onExit: () => voi
       {sheet === 'chat' && <ChatSheet ctl={ctl} onClose={() => setSheet(null)} />}
       {sheet === 'settings' && (
         <SettingsSheet onClose={() => setSheet(null)} rules={v.rules}
-          extra={ctl.mode === 'online' && ctl.code ? <PushToggle code={ctl.code} /> : null} />
+          extra={<>
+            <div className="setting toggle">
+              <span>Your picture</span>
+              <button className="btn small" onClick={() => { setSheet(null); setPicking(true); }}>Change</button>
+            </div>
+            {ctl.mode === 'online' && ctl.code ? <PushToggle code={ctl.code} /> : null}
+          </>} />
+      )}
+      {picking && (
+        <AvatarPicker value={getAvatar()} name={players[me]?.name ?? ''} onClose={() => setPicking(false)}
+          onPick={(a) => { saveAvatar(a); ctl.setAvatar?.(a); }} />
       )}
       {sheet === 'lastTrick' && v.lastTrick && (
         <Sheet title="Last trick" onClose={() => setSheet(null)}>
@@ -341,7 +354,7 @@ function MiniCard({ card }: { card: Card }) {
   return <span className="mini-card"><CardName card={card} /></span>;
 }
 
-function SeatPlate({ pos, seat, v, p, bubble, clock }: { pos: number; seat: number; v: SeatView; p?: PlayerInfo; bubble: string | null; clock?: number | null }) {
+function SeatPlate({ pos, seat, v, p, bubble, clock, code }: { pos: number; seat: number; v: SeatView; p?: PlayerInfo; bubble: string | null; clock?: number | null; code?: string }) {
   const isTurn = v.turn === seat;
   const nm = pos === 0 ? 'You' : p?.name ?? '…';
   const count = v.handCounts[seat];
@@ -352,7 +365,8 @@ function SeatPlate({ pos, seat, v, p, bubble, clock }: { pos: number; seat: numb
     <div className={`seat seat-pos-${pos} ${isTurn ? 'turn' : ''} ${isPicker ? 'role-picker' : isPartner ? 'role-partner' : ''}`} style={{ ['--hue' as string]: SEAT_HUES[seat] }}>
       {bubble && <div className="bubble">{bubble}</div>}
       <div className="avatar-wrap">
-        <div className="avatar">{nm.slice(0, 1).toUpperCase()}</div>
+        <AvatarFace value={p?.bot ? null : p?.avatar} initial={pos === 0 ? (p?.name || nm) : nm} hue={SEAT_HUES[seat]}
+          photoUrl={code && p?.avatar?.startsWith('photo:') ? `/api/rooms/${code}/photo/${seat}?h=${p.avatar.slice(6)}` : undefined} />
         {v.dealer === seat && <span className="dealer-btn" title="Dealer">D</span>}
         {isPicker && <span className="role-badge picker" title="Picker">♛</span>}
         {isPartner && <span className="role-badge partner" title="Partner">✦</span>}

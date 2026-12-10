@@ -6,6 +6,7 @@ import {
 } from '@/engine';
 import type { ChatMessage, ClientCommand, PlayerInfo, RoomSnapshot } from '@/shared/protocol';
 import { PUSH_PREF, getSubscription, sendSubscription } from './push';
+import { getAvatar } from './avatar';
 
 export interface TableController {
   mode: 'local' | 'online';
@@ -33,12 +34,16 @@ export interface TableController {
   /** Local-clock time the current turn's clock runs out, if there is one. */
   turnDeadline: number | null;
   locked: boolean;
+  /** People who declined the invite (online tables). */
+  declined?: string[];
   /** Host only. */
   kick?(seat: number): void;
   lock?(on: boolean): void;
   rematch?(): void;
   /** Practice only: what the computer would do in your seat. */
   hint?(): Action | null;
+  /** Change my picture (preset id, photo data URL, or '' for my initial). */
+  setAvatar?(v: string): void;
 }
 
 const rnd = () => crypto.getRandomValues(new Uint32Array(1))[0] / 2 ** 32;
@@ -51,6 +56,8 @@ export function useLocalGame(rules: RuleSet, name: string, level: BotLevel = 'no
     newGame(rules, [{ name, bot: false }, ...BOT_NAMES.map((n) => ({ name: n, bot: true }))], rnd, Math.floor(rnd() * SEATS)));
   const [chat, setChat] = useState<ChatMessage[]>([]);
   const [error, setError] = useState<string | null>(null);
+  const [myAvatar, setMyAvatar] = useState('');
+  useEffect(() => { setMyAvatar(getAvatar()); }, []);
 
   // Bots move on a timer so you can follow along; pause briefly after each trick.
   useEffect(() => {
@@ -62,10 +69,11 @@ export function useLocalGame(rules: RuleSet, name: string, level: BotLevel = 'no
     return () => clearTimeout(id);
   }, [game]);
 
-  const players: PlayerInfo[] = game.seats.map((s, i) => ({ seat: i, name: s.name, bot: s.bot, away: false, host: i === 0 }));
+  const players: PlayerInfo[] = game.seats.map((s, i) => ({ seat: i, name: s.name, bot: s.bot, away: false, host: i === 0, avatar: i === 0 && myAvatar ? myAvatar : undefined }));
   return {
     mode: 'local', status: 'playing', view: viewFor(game, 0), players, chat, mySeat: 0, rules, nextHandAt: null, error, isHost: true,
     readySeats: [], turnDeadline: null, locked: false,
+    setAvatar: (v) => setMyAvatar(v),
     rematch: () => setGame((g) => (g.over ? newGame(rules, g.seats, rnd, Math.floor(rnd() * SEATS)) : g)),
     hint: () => { const v = viewFor(game, 0); return v.turn === 0 && v.phase !== 'done' ? botAction(v) : null; },
     act: (a) => {
@@ -155,11 +163,13 @@ export function useOnlineRoom(code: string): TableController {
     start: () => { send({ kind: 'start' }); },
     lastRound: (on) => { send({ kind: 'lastRound', on }); },
     kick: (seat) => { send({ kind: 'kick', seat }); },
+    setAvatar: (v) => { send({ kind: 'avatar', avatar: v || null }); },
     lock: (on) => { setSnap((x) => (x ? { ...x, locked: on } : x)); send({ kind: 'lock', on }); },
     rematch: () => { send({ kind: 'rematch' }); },
     readySeats: snap?.readySeats ?? [],
     turnDeadline: snap?.turnDeadline ? snap.turnDeadline - offset.current : null,
     locked: !!snap?.locked,
+    declined: snap?.declined ?? [],
     leave: () => { send({ kind: 'leave' }).finally(() => localStorage.removeItem(tokenKey(code))); },
   };
 }

@@ -2,6 +2,7 @@
 import { useState } from 'react';
 import type { TableController } from '@/client/controller';
 import { RulesSummary } from './Settings';
+import { AvatarFace } from './Avatar';
 
 export function Lobby({ ctl, onExit }: { ctl: TableController; onExit: () => void }) {
   const [copied, setCopied] = useState(false);
@@ -25,7 +26,10 @@ export function Lobby({ ctl, onExit }: { ctl: TableController; onExit: () => voi
         <ol className="seat-list">
           {ctl.players.map((p) => (
             <li key={p.seat} className={p.bot ? 'empty' : ''} style={{ ['--hue' as string]: [42, 200, 350, 140, 270][p.seat] }}>
-              <span className="dot">{p.bot ? '' : p.name.slice(0, 1).toUpperCase()}</span>
+              {p.bot ? <span className="dot" /> : (
+                <AvatarFace className="dot" value={p.avatar} initial={p.name} hue={[42, 200, 350, 140, 270][p.seat]}
+                  photoUrl={p.avatar?.startsWith('photo:') ? `/api/rooms/${ctl.code}/photo/${p.seat}?h=${p.avatar.slice(6)}` : undefined} />
+              )}
               <span>{p.bot ? 'Open seat, the computer plays' : p.name}</span>
               {p.host && <span className="chip">host</span>}
               {p.seat === ctl.mySeat && <span className="chip partner">you</span>}
@@ -35,6 +39,9 @@ export function Lobby({ ctl, onExit }: { ctl: TableController; onExit: () => voi
             </li>
           ))}
         </ol>
+        {ctl.declined && ctl.declined.length > 0 && (
+          <div className="declined">{ctl.declined.map((n) => <p key={n} className="dim">{n} can’t make it this time.</p>)}</div>
+        )}
         {ctl.isHost && (
           <label className="setting toggle">
             <span>Lock the table to new players</span>
