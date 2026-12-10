@@ -82,7 +82,25 @@ export async function createRoom(name: string, rules?: Partial<RuleSet>) {
   throw new RoomError('Could not allocate a room code, try again', 503);
 }
 
-export async function joinRoom(codeIn: string, name: string, existing?: string) {
+/** Public, token-free summary for the invite screen. */
+export async function roomInfo(codeIn: string) {
+  const code = codeIn.toUpperCase();
+  const row = await store().get(code);
+  if (!row) throw new RoomError('Room not found', 404);
+  const s = row.state;
+  const host = s.players.find((p) => p && !p.bot && p.token === s.hostToken);
+  const humans = s.players.filter((p) => p && !p.bot).map((p) => p!.name);
+  const waitingSeats = new Set((s.waiting ?? []).map((w) => w.seat));
+  const open = s.status === 'lobby'
+    ? s.players.filter((p) => p === null).length
+    : s.players.filter((p, i) => p?.bot && !waitingSeats.has(i)).length;
+  return {
+    code, status: s.status, rules: s.rules, host: host?.name ?? null, players: humans,
+    openSeats: open, handInProgress: !!s.game && s.game.hand.phase !== 'done', over: !!s.game?.over,
+  };
+}
+
+export async function joinRoom(codeIn: string, name: string, existing?: string, rejoinOnly = false) {
   const code = codeIn.toUpperCase();
   let result: { token: string; seat: number } | null = null;
   await mutate(code, (s, now) => {
@@ -92,6 +110,10 @@ export async function joinRoom(codeIn: string, name: string, existing?: string) 
       const w = (s.waiting ?? []).find((x) => x.token === existing);
       if (w) { w.lastSeen = now; result = { token: existing, seat: w.seat }; return; }
     }
+    // A stale saved seat must never quietly create a new one: the player has to say who they are.
+    if (rejoinOnly) throw new RoomError('Your seat at this table is gone', 404);
+    if (!String(name ?? '').trim()) throw new RoomError('Enter your name to take a seat', 400);
+    if (s.game?.over) throw new RoomError('This match is over', 409);
     const t = token();
     const nm = cleanName(name);
     if (s.status === 'lobby') {

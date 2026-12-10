@@ -370,3 +370,5 @@ button.card { cursor: pointer; }
 .pile-cards { display: flex; flex-wrap: wrap; gap: 3px; }
 .pile-cards .card-xs { width: 32px; height: 46px; }
 .pile-cards .card-dim { opacity: .45; }
+.seated-now { display: flex; flex-wrap: wrap; align-items: center; gap: 6px; }
+.seated-now .chip { margin: 0; }
